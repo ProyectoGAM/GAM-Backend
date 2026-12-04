@@ -15,3 +15,5 @@ La imagen local de la etapa `development` se reconstruyó en Alpine. En un conte
 ## Verificación de diciembre de 2026
 
 Actualizamos Laravel a 13.45.0 y fijamos mínimos para BusyBox, OpenSSL y libxml2 donde forman parte del runtime. Compose construye Redis desde su imagen oficial fijada por digest y actualiza sus paquetes Alpine, con el mismo puerto interno, autenticación y volumen de datos. El release debe construir las imágenes con `RELEASE_SHA` y recrear los servicios. La actualización de paquetes no modifica datos ni contratos HTTP.
+
+El mismo corte actualiza Livewire a 4.4.8 y `symfony/yaml` a 8.1.11. La comprobación de Composer se hace sobre el lockfile que se usa para compilar el runtime.
