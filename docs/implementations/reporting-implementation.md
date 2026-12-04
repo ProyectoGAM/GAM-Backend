@@ -292,3 +292,5 @@ Se validó con la misma imagen de gateway en ambos modos: un enlace local conser
 El creador consulta el catálogo autorizado y previsualiza cada sección con su fuente habitual. Envía las consultas en orden a POST /api/v1/exportaciones-reportes/combinadas con el formato y una clave de idempotencia. Cada consulta conserva sus columnas, agrupaciones, período y filtros. Las fuentes de saldo actual se solicitan sin fechas.
 
 La cola de reportes genera un Excel con una hoja por sección o un PDF con secciones sucesivas. Los límites se aplican a cada fuente y al conjunto completo. El historial identifica estas exportaciones con source_key igual a combined. El acceso al archivo requiere una sesión del propietario y se verifican los permisos de todas las fuentes al solicitar, generar y descargar. El formato combinado admite descarga privada.
+
+La búsqueda de opciones usa el operador `LIKE` insensible a mayúsculas del constructor de consultas de PostgreSQL. Para el filtro `contains`, `%`, `_` y la barra inversa representan caracteres literales. Las columnas se escapan con la gramática del constructor y los valores viajan como parámetros.

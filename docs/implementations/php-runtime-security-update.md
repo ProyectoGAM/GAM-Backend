@@ -11,3 +11,7 @@ La actualización a 8.5.12 se verificó en Compose local en la API, las colas, e
 La etapa `phpredis-source` obtiene el commit oficial de PhpRedis 6.3.0 con su submódulo `liblzf`. BuildKit monta ese checkout durante la compilación de `php-base`. Así, una compilación limpia puede obtener la extensión aunque PECL devuelva un error al servir su archivo. La ruta local del instalador usa los archivos que requiere `package.xml`. [Release oficial de PhpRedis](https://github.com/phpredis/phpredis/releases/tag/6.3.0) · [Referencias Git en Dockerfile](https://docs.docker.com/reference/dockerfile/#adding-files-from-a-git-repository)
 
 La imagen local de la etapa `development` se reconstruyó en Alpine. En un contenedor de esa imagen, `php --ri redis` confirmó PhpRedis 6.3.0 y la compresión LZF, Zstandard y LZ4.
+
+## Verificación de diciembre de 2026
+
+Actualizamos Laravel a 13.45.0 y fijamos mínimos para BusyBox, OpenSSL y libxml2 donde forman parte del runtime. Compose construye Redis desde su imagen oficial fijada por digest y actualiza sus paquetes Alpine, con el mismo puerto interno, autenticación y volumen de datos. El release debe construir las imágenes con `RELEASE_SHA` y recrear los servicios. La actualización de paquetes no modifica datos ni contratos HTTP.

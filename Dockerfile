@@ -43,7 +43,7 @@ RUN set -eux; \
     sed -i 's/^www-data:x:82:/www-data:x:33:/' /etc/group; \
     test "$(id -u www-data):$(id -g www-data)" = 33:33; \
     apk upgrade --no-cache; \
-    apk add --no-cache ca-certificates curl tini tzdata "postgresql${POSTGRES_CLIENT_VERSION}-client"
+    apk add --no-cache 'busybox>=1.37.0-r32' 'libcrypto3>=3.5.10-r0' 'libssl3>=3.5.10-r0' ca-certificates curl tini tzdata "postgresql${POSTGRES_CLIENT_VERSION}-client"
 
 WORKDIR /var/www/html
 
