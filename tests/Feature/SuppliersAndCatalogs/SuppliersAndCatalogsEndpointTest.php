@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\SuppliersAndCatalogs;
 
+use App\Models\Geography\Locality;
 use App\Models\Inventory\StockLocation;
 use App\Models\SuppliersAndCatalogs\Product;
 use App\Models\SuppliersAndCatalogs\Supplier;
@@ -16,6 +17,26 @@ use Tests\TestCase;
 final class SuppliersAndCatalogsEndpointTest extends TestCase
 {
     use LazilyRefreshDatabase;
+
+    public function test_supplier_directory_filters_paginates_and_exposes_the_associated_locality(): void
+    {
+        Sanctum::actingAs($this->userWithPermissions(['can_view_suppliers', 'can_manage_suppliers']), ['*']);
+        $locality = Locality::factory()->create();
+        $supplierId = $this->postJson('/api/v1/suppliers', [
+            'name' => 'North Alpha', 'address' => 'Rural road 10', 'locality_id' => $locality->id,
+        ])->assertCreated()->json('data.id');
+        $second = Supplier::factory()->create(['name' => 'North Beta']);
+        Supplier::factory()->create(['name' => 'North Closed', 'status' => 'inactive']);
+        Supplier::factory()->create(['name' => 'South Alpha']);
+
+        $query = '/api/v1/suppliers?search=nOrTh&status=active&per_page=1';
+        $this->getJson($query)->assertOk()->assertJsonCount(1, 'data')
+            ->assertJsonPath('meta.total', 2)->assertJsonPath('data.0.id', $supplierId);
+        $this->getJson($query.'&page=2')->assertOk()->assertJsonPath('data.0.id', $second->id);
+        $this->getJson('/api/v1/suppliers/'.$supplierId)->assertOk()
+            ->assertJsonPath('data.locality.id', $locality->id)
+            ->assertJsonPath('data.address', 'Rural road 10');
+    }
 
     public function test_supplier_partial_update_and_status_change_are_persisted_and_audited(): void
     {
