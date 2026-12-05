@@ -21,6 +21,28 @@ final class VehicleEndpointTest extends TestCase
 {
     use LazilyRefreshDatabase;
 
+    public function test_retirement_is_blocked_during_active_usage_and_records_one_status_transition(): void
+    {
+        $actor = $this->administrator();
+        $vehicle = Vehicle::factory()->create();
+        $url = '/api/v1/vehiculos/'.$vehicle->public_id;
+        $usage = $this->postJson($url.'/usos', [
+            'purpose' => 'Inspection', 'idempotency_key' => (string) Str::uuid(),
+        ])->assertCreated()->json('data.public_id');
+        $payload = ['status' => 'retired', 'reason' => 'End of service'];
+
+        $this->patchJson($url.'/estado', $payload)->assertUnprocessable()->assertJsonValidationErrors('status');
+        $this->assertSame('active', $vehicle->fresh()->status);
+        $this->assertDatabaseMissing('vehicle_status_changes', ['vehicle_id' => $vehicle->id, 'to_status' => 'retired']);
+        $this->postJson('/api/v1/vehiculos/usos/'.$usage.'/cierre')->assertOk();
+        $this->patchJson($url.'/estado', $payload)->assertOk()->assertJsonPath('data.status', 'retired');
+        $this->patchJson($url.'/estado', $payload)->assertOk()->assertJsonPath('data.status', 'retired');
+        $transition = $vehicle->statusChanges()->where('to_status', 'retired')->sole();
+        $this->assertSame('active', $transition->from_status);
+        $this->assertSame($actor->id, $transition->actor_id);
+        $this->assertSame('End of service', $transition->reason);
+    }
+
     public function test_fleet_index_filters_results_and_lists_eligible_drivers(): void
     {
         $driver = $this->driver();
