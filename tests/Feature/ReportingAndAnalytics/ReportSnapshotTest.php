@@ -170,6 +170,7 @@ final class ReportSnapshotTest extends TestCase
     #[TestWith([['per_page' => 101], 'per_page'])]
     #[TestWith([['page' => 0], 'page'])]
     #[TestWith([['from' => '2026-02-30'], 'from'])]
+    #[TestWith([['from' => 'not-a-date'], 'from'])]
     #[TestWith([['from' => 20261020], 'from'])]
     #[TestWith([['from' => '2026-10-21', 'to' => '2026-10-20'], 'to'])]
     #[TestWith([['from' => '2024-10-21', 'to' => '2026-10-20'], 'to'])]
