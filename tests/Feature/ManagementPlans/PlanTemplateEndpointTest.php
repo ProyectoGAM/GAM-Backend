@@ -8,12 +8,80 @@ use App\Models\ManagementPlans\FlockPlan;
 use App\Models\ManagementPlans\FlockPlanActivity;
 use App\Models\ManagementPlans\PlanTemplate;
 use App\Models\ManagementPlans\PlanTemplateVersion;
+use App\Models\SuppliersAndCatalogs\Medicine;
 use Illuminate\Support\Str;
+use PHPUnit\Framework\Attributes\TestWith;
 use Spatie\Activitylog\Models\Activity;
 use Tests\Feature\Lots\LotsTestCase;
 
 final class PlanTemplateEndpointTest extends LotsTestCase
 {
+    #[TestWith([['conditional' => true], 'Indica la condición de la actividad condicional.'])]
+    #[TestWith([['practice_type' => 'nest_placement'], 'El subtipo solo corresponde a una práctica manual válida.'])]
+    #[TestWith([['grams_per_bird' => 40], 'La estimación de gramos por ave sólo corresponde a la alimentación.'])]
+    #[TestWith([['catalog_ref' => 1], 'La referencia de catálogo no corresponde al tipo de actividad.'])]
+    public function test_weighing_activity_rejects_incompatible_attributes(array $attributes, string $detail): void
+    {
+        $this->signIn(['can_manage_management_plans']);
+        $payload = $this->templatePayload();
+        $payload['activities'][0] += $attributes;
+
+        $this->command('POST', '/plantillas-manejo', $payload)->assertConflict()->assertJsonPath('detail', $detail);
+
+        $this->assertDatabaseCount('plan_templates', 0);
+        $this->assertDatabaseCount('plan_template_activities', 0);
+    }
+
+    public function test_initial_feeding_must_have_an_available_recipe_and_positive_grams(): void
+    {
+        $this->signIn(['can_manage_management_plans']);
+        $payload = $this->templatePayload();
+        $initial = $payload['activities'][1];
+
+        unset($payload['activities'][1]['catalog_ref']);
+        $this->command('POST', '/plantillas-manejo', $payload)->assertConflict()
+            ->assertJsonPath('detail', 'Cada etapa de alimentación requiere una receta y no puede ser condicional.');
+
+        $payload['activities'][1] = $initial;
+        unset($payload['activities'][1]['grams_per_bird']);
+        $this->command('POST', '/plantillas-manejo', $payload)->assertConflict()
+            ->assertJsonPath('detail', 'La cantidad debe expresarse en gramos enteros.');
+
+        $payload['activities'][1] = [...$initial, 'catalog_ref' => FeedRecipe::factory()->inactive()->create()->id];
+        $this->command('POST', '/plantillas-manejo', $payload)->assertConflict()
+            ->assertJsonPath('detail', 'La receta referida no está disponible.');
+
+        $this->assertDatabaseCount('plan_templates', 0);
+        $this->assertDatabaseCount('plan_template_activities', 0);
+    }
+
+    public function test_medication_activity_validates_its_catalog_reference_and_snapshots_the_medicine(): void
+    {
+        $actor = $this->signIn(['can_view_management_plans', 'can_manage_management_plans']);
+        $medicine = Medicine::factory()->create(['created_by' => $actor->id]);
+        $originalName = $medicine->name;
+        $payload = $this->templatePayload();
+        $payload['activities'][0] = [
+            'type' => 'medication', 'title' => 'Planned medication', 'timing_kind' => 'day', 'start_day' => 1,
+            'catalog_ref' => (string) Str::ulid(),
+        ];
+
+        $this->command('POST', '/plantillas-manejo', $payload)->assertConflict()
+            ->assertJsonPath('detail', 'El medicamento referido no existe.');
+        $this->assertDatabaseCount('plan_templates', 0);
+
+        $payload['activities'][0]['catalog_ref'] = $medicine->public_id;
+        $created = $this->command('POST', '/plantillas-manejo', $payload)->assertCreated()
+            ->assertJsonPath('data.activities.0.catalog_type', 'medicine')
+            ->assertJsonPath('data.activities.0.catalog_snapshot.name', $originalName);
+        $medicine->forceFill(['name' => 'Renamed medicine'])->save();
+
+        $this->getJson('/api/v1/plantillas-manejo/'.$created->json('data.id'))->assertOk()
+            ->assertJsonPath('data.activities.0.catalog_snapshot.id', $medicine->public_id)
+            ->assertJsonPath('data.activities.0.catalog_snapshot.name', $originalName)
+            ->assertJsonPath('data.activities.0.catalog_snapshot.description', $medicine->description);
+    }
+
     /** @return array<string, mixed> */
     private function templatePayload(string $title = 'Pesaje inicial'): array
     {
