@@ -23,6 +23,28 @@ final class AccessMethodsTest extends TestCase
 {
     use LazilyRefreshDatabase;
 
+    public function test_web_password_change_invalidates_the_existing_cookie_and_requires_the_new_password(): void
+    {
+        config(['sanctum.stateful' => ['localhost:4200']]);
+        $user = $this->admin();
+        $this->withHeader('Origin', 'http://localhost:4200')->withCredentials();
+        $loginUrl = '/api/v1/auth/web/login';
+        $login = $this->postJson($loginUrl, ['email' => $user->email, 'password' => 'password'])->assertOk();
+        $cookie = $login->getCookie(config('session.cookie'), false);
+        $this->assertNotNull($cookie);
+        $this->app['auth']->forgetGuards();
+        $this->withUnencryptedCookie($cookie->getName(), $cookie->getValue())
+            ->patchJson('/api/v1/auth/contrasena', [
+                'current_password' => 'password', 'password' => 'fresh-password', 'password_confirmation' => 'fresh-password',
+            ])->assertOk()->assertJsonPath('requiere_reingreso', true);
+        $this->app['auth']->forgetGuards();
+        $this->getJson('/api/v1/me')->assertUnauthorized();
+        $this->assertNotNull($user->authSessions()->sole()->revoked_at);
+        $this->postJson($loginUrl, ['email' => $user->email, 'password' => 'password'])->assertUnauthorized();
+        $this->postJson($loginUrl, ['email' => $user->email, 'password' => 'fresh-password'])
+            ->assertOk()->assertJsonMissingPath('access_token');
+    }
+
     protected function setUp(): void
     {
         parent::setUp();
