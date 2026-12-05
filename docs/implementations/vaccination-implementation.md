@@ -131,6 +131,8 @@ La especificación ya está incluida en el selector de Swagger UI de `compose.de
 
 ## Verificación automatizada
 
+`VaccineConcurrencyTest` usa el controlador `process` de Laravel para interpretar el resultado firmado de cada proceso. Los cuatro casos siguen ejecutando las operaciones concurrentes sobre una base PostgreSQL aislada de pruebas.
+
 La cobertura está en:
 
 - `tests/Feature/SuppliersAndCatalogs/VaccineEndpointTest.php`;
