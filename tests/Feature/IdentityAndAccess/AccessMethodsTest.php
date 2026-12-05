@@ -4,6 +4,8 @@ namespace Tests\Feature\IdentityAndAccess;
 
 use App\Actions\IdentityAndAccess\UpdateUserRoleAction;
 use App\Interfaces\AuditAndTraceability\AuditRecorder;
+use App\Models\AuditAndTraceability\AuditEntry;
+use App\Models\Deliveries\Delivery;
 use App\Models\FarmStructure\ProductionUnit;
 use App\Models\IdentityAndAccess\Role;
 use App\Models\User;
@@ -216,6 +218,57 @@ final class AccessMethodsTest extends TestCase
         $this->deleteJson('/api/v1/users/'.$user->id.'/pin')->assertOk();
         $this->assertFalse($user->fresh()->pin_enabled);
         $this->assertNull($user->fresh()->operation_pin_hash);
+    }
+
+    public function test_admin_can_disable_and_restore_a_user_without_restoring_old_sessions(): void
+    {
+        Sanctum::actingAs($this->admin());
+        $user = User::factory()->create();
+        $user->syncRoles('delivery');
+        $session = app(AuthSessionService::class)->createPersonal(
+            $user, $user->createToken('subject', ['api:access'], now()->addDay()),
+        );
+        $path = '/api/v1/users/'.$user->id.'/status';
+
+        $disabled = $this->patchJson($path, ['enabled' => false])->assertOk();
+        $this->assertNotNull($disabled->json('data.deleted_at'));
+        $this->getJson('/api/v1/users')->assertOk()->assertJsonFragment([
+            'id' => $user->id, 'deleted_at' => $disabled->json('data.deleted_at'),
+        ]);
+        $this->assertSoftDeleted($user);
+        $this->assertSame('user_disabled', $session->fresh()->revoked_reason);
+        $this->assertSame(0, $user->tokens()->count());
+
+        $this->patchJson($path, ['enabled' => false])->assertOk();
+        $audits = AuditEntry::query()->where('event', 'user_status_updated')->where('subject_id', $user->id);
+        $this->assertSame(1, $audits->count());
+
+        $this->patchJson($path, ['enabled' => true])->assertOk()->assertJsonPath('data.deleted_at', null);
+        $this->assertNotSoftDeleted($user);
+        $this->assertSame('user_disabled', $session->fresh()->revoked_reason);
+        $this->assertSame(0, $user->tokens()->count());
+        $this->assertSame(2, $audits->count());
+    }
+
+    public function test_user_unit_changes_reject_personal_accounts_and_open_deliveries(): void
+    {
+        $admin = $this->admin();
+        Sanctum::actingAs($admin);
+        $unit = ProductionUnit::factory()->create();
+        $destination = ProductionUnit::factory()->create();
+        $user = User::factory()->devicePin($unit)->create();
+        $user->syncRoles('delivery');
+        $path = '/api/v1/usuarios/'.$user->id.'/unidad-productiva';
+        Delivery::factory()->create(['driver_id' => $user->id, 'production_unit_id' => $unit->id, 'status' => 'active']);
+
+        $this->patchJson('/api/v1/usuarios/'.$admin->id.'/unidad-productiva', ['up_id' => $destination->id])
+            ->assertUnprocessable()->assertJsonPath('code', 'ACCESS_METHOD_CONFLICT');
+        $this->patchJson($path, ['up_id' => $unit->id])->assertOk()->assertJsonPath('data.up_id', $unit->id);
+        $this->patchJson($path, ['up_id' => $destination->id])
+            ->assertConflict()->assertJsonPath('code', 'OPEN_USER_OPERATIONS');
+
+        $this->assertSame($unit->id, $user->fresh()->production_unit_id);
+        $this->assertFalse(AuditEntry::query()->where('event', 'user_production_unit_changed')->exists());
     }
 
     public function test_pin_cannot_be_changed_when_pepper_is_missing(): void

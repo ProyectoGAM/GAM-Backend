@@ -121,6 +121,50 @@ final class SharedDeviceAuthenticationTest extends TestCase
             ->assertJsonPath('code', 'RATE_LIMITED');
     }
 
+    public function test_daily_pin_limit_expires_and_new_login_replaces_the_device_session(): void
+    {
+        [$employee, $device, $credential] = $this->sharedFixture();
+        $this->freezeTime();
+        config(['identity.pin.daily_max_attempts' => 20]);
+        $employee->forceFill([
+            'pin_daily_failed_attempts' => 20,
+            'pin_daily_window_started_at' => now(),
+            'pin_failed_attempts' => 4,
+            'pin_failed_window_started_at' => now()->subHour(),
+        ])->save();
+        $this->withHeader('X-Shared-Device-Token', $credential);
+        $path = '/api/v1/shared-device/login-pin';
+        $credentials = ['user_id' => $employee->id, 'pin' => '0007'];
+
+        $this->postJson($path, $credentials)->assertTooManyRequests()
+            ->assertHeader('Retry-After', '86400')->assertJsonPath('code', 'RATE_LIMITED');
+        $this->assertSame(0, $employee->authSessions()->count());
+
+        $this->travel(25)->hours();
+        $first = $this->postJson($path, $credentials)->assertOk();
+        $this->assertSame(0, $employee->fresh()->pin_daily_failed_attempts);
+        $this->assertSame(0, $employee->fresh()->pin_failed_attempts);
+
+        $second = $this->postJson($path, $credentials)->assertOk();
+        $this->assertSame('replaced', $employee->authSessions()->findOrFail($first->json('session.id'))->revoked_reason);
+        $current = $employee->authSessions()->whereNull('revoked_at')->sole();
+        $this->assertSame($second->json('session.id'), $current->id);
+        $this->assertSame($device->fresh()->session_generation, $current->device_generation);
+    }
+
+    public function test_shared_login_without_pin_pepper_cannot_create_a_session(): void
+    {
+        [$employee, , $credential] = $this->sharedFixture();
+        config(['identity.pin.pepper' => '']);
+
+        $this->withHeader('X-Shared-Device-Token', $credential)
+            ->postJson('/api/v1/shared-device/login-pin', ['user_id' => $employee->id, 'pin' => '0007'])
+            ->assertStatus(503)->assertJsonPath('code', 'IDENTITY_NOT_CONFIGURED');
+
+        $this->assertSame(0, $employee->authSessions()->count());
+        $this->assertSame(0, $employee->tokens()->count());
+    }
+
     public function test_web_pin_login_uses_cookie_session_without_returning_a_bearer_token(): void
     {
         [$employee, $device, $credential] = $this->sharedFixture();
