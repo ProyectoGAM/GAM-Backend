@@ -30,6 +30,59 @@ final class ReportingEndpointTest extends TestCase
 {
     use LazilyRefreshDatabase;
 
+    public function test_recovery_command_queues_only_stale_pending_unexpired_exports(): void
+    {
+        $this->freezeTime();
+        Queue::fake();
+        $stale = ReportExport::factory()->create(['created_at' => now()->subMinutes(2)]);
+        ReportExport::factory()->create(['created_at' => now()->subSeconds(30)]);
+        ReportExport::factory()->create(['created_at' => now()->subMinutes(2), 'expires_at' => now()->subSecond()]);
+        ReportExport::factory()->create([
+            'created_at' => now()->subMinutes(2), 'status' => ReportExportStatus::Completed,
+        ]);
+
+        $this->artisan('app:recover-pending-report-exports')->assertSuccessful();
+        Queue::assertPushed(GenerateReportExport::class, 1);
+        Queue::assertPushedOn('reporting', GenerateReportExport::class, fn (GenerateReportExport $job) =>
+            $job->reportExportId === $stale->id && $job->connection === 'redis' && $job->afterCommit === true);
+    }
+
+    public function test_report_lists_are_paginated_validated_and_scoped_to_the_owner(): void
+    {
+        $owner = $this->userWithPermissions(['can_view_reports', 'can_manage_report_presets', 'can_view_inventory']);
+        $other = User::factory()->create();
+        $pending = ReportExport::factory()->for($owner)->create();
+        ReportExport::factory()->for($owner)->create(['status' => ReportExportStatus::Failed]);
+        ReportExport::factory()->for($other)->create();
+        $alpha = ReportPreset::factory()->for($owner)->create(['name' => 'Alpha']);
+        ReportPreset::factory()->for($owner)->create(['name' => 'Zulu']);
+        ReportPreset::factory()->for($other)->create(['name' => 'Aardvark']);
+
+        Sanctum::actingAs($owner, ['*']);
+        $exports = '/api/v1/exportaciones-reportes';
+        $presets = '/api/v1/configuraciones-reportes';
+        $this->getJson($exports.'?status=pending&per_page=1')->assertOk()
+            ->assertJsonPath('meta.total', 1)->assertJsonPath('data.0.id', $pending->id);
+        $this->getJson($exports.'?status=unknown')->assertUnprocessable()->assertJsonValidationErrors('status');
+        $this->getJson($presets.'?per_page=1&page=1')->assertOk()
+            ->assertJsonPath('meta.total', 2)->assertJsonPath('data.0.id', $alpha->id);
+        $this->getJson($presets.'?per_page=101')->assertUnprocessable()->assertJsonValidationErrors('per_page');
+    }
+
+    public function test_report_options_publish_allowed_values_and_reject_unknown_sources(): void
+    {
+        Sanctum::actingAs($this->userWithPermissions(['can_view_reports', 'can_view_inventory']), ['*']);
+        $product = Product::factory()->create(['name' => 'Coverage option A']);
+        Product::factory()->create(['name' => 'Unrelated inventory item']);
+        $options = '/api/v1/reportes/inventory.movements/opciones';
+        $this->getJson($options.'?field=type')->assertOk()
+            ->assertJsonFragment(['value' => 'receipt', 'label' => 'receipt']);
+        $this->getJson($options.'?field=product_id&search=Coverage%20option')->assertOk()
+            ->assertJsonPath('pagination.total', 1)->assertJsonPath('data.0.value', $product->id);
+        $this->getJson($options.'?field=unknown')->assertUnprocessable()->assertJsonValidationErrors('field');
+        $this->getJson('/api/v1/reportes/unknown.source/opciones?field=type')->assertNotFound();
+    }
+
     // Flujo: lista únicamente las fuentes para las que el usuario tiene permiso funcional.
     public function test_sources_require_reports_and_source_permissions(): void
     {
