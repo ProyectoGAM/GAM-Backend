@@ -30,6 +30,25 @@ final class ReportingEndpointTest extends TestCase
 {
     use LazilyRefreshDatabase;
 
+    public function test_download_distinguishes_missing_file_from_expired_retention_and_audits_expiration(): void
+    {
+        Storage::fake('local');
+        $owner = $this->userWithPermissions(['can_view_reports', 'can_view_inventory']);
+        Sanctum::actingAs($owner, ['*']);
+        $export = $this->completedExport($owner);
+        $url = '/api/v1/exportaciones-reportes/'.$export->id.'/descarga';
+        Storage::disk('local')->delete($export->path);
+        $this->getJson($url)->assertConflict();
+        $this->assertSame(ReportExportStatus::Completed, $export->fresh()->status);
+        $this->assertDatabaseMissing('activity_log', ['event' => 'report_export_expired', 'subject_id' => $export->id]);
+
+        $export->update(['expires_at' => now()->subMinute()]);
+        $this->getJson($url)->assertConflict();
+        $this->assertSame(ReportExportStatus::Expired, $export->fresh()->status);
+        $this->assertSame(1, ReportExport::query()->whereKey($export->id)->where('status', 'expired')->count());
+        $this->assertDatabaseHas('activity_log', ['event' => 'report_export_expired', 'subject_id' => $export->id]);
+    }
+
     public function test_recovery_command_queues_only_stale_pending_unexpired_exports(): void
     {
         $this->freezeTime();
