@@ -14,6 +14,23 @@ final class GeographyEndpointTest extends TestCase
 {
     use LazilyRefreshDatabase;
 
+    public function test_catalog_mutations_reject_invalid_payloads_without_overwriting_existing_records(): void
+    {
+        Sanctum::actingAs($this->userWithPermissions(['can_manage_geography']), ['*']);
+        $department = Department::factory()->create(['name' => 'First Department']);
+        $second = Department::factory()->create();
+        $locality = Locality::factory()->create(['department_id' => $department->id, 'name' => 'Santa Lucia']);
+        $base = '/api/v1/departments/'.$department->id;
+        $this->patchJson($base, [])->assertUnprocessable()->assertJsonValidationErrors('name');
+        $this->postJson($base.'/localities', [])->assertUnprocessable()->assertJsonValidationErrors('name');
+        $this->postJson($base.'/localities', ['name' => ' SANTA LUCIA '])
+            ->assertUnprocessable()->assertJsonValidationErrors('name');
+        $this->postJson('/api/v1/departments/'.$second->id.'/localities', ['name' => 'Santa Lucia'])
+            ->assertCreated()->assertJsonPath('data.department_id', $second->id);
+        $this->assertSame('First Department', $department->fresh()->name);
+        $this->assertSame($department->id, $locality->fresh()->department_id);
+    }
+
     public function test_locality_can_move_between_departments_without_overwriting_its_name(): void
     {
         $old = Department::factory()->create();
