@@ -53,7 +53,7 @@ final class ListAuditEntriesQuery
                 $query->where('causer_id', $actorId);
             })
             ->when($filters['actor_kind'] ?? null, function (Builder $query, mixed $kind): void {
-                $query->whereRaw("CASE WHEN causer_id IS NOT NULL AND causer_type IN (?, ?) THEN 'person' WHEN causer_id IS NULL AND ".AuditActorPresenter::SYSTEM_EVIDENCE." THEN 'system' ELSE 'unavailable' END = ?", [User::class, (new User)->getMorphClass(), $kind]);
+                $query->whereRaw(AuditActorPresenter::KIND_MATCH, [User::class, (new User)->getMorphClass(), $kind]);
             })
             ->when($filters['subject_type'] ?? null, function (Builder $query, mixed $subjectType): void {
                 $query->where('subject_type', $subjectType);

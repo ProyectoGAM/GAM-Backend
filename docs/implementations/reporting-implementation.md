@@ -256,6 +256,8 @@ La suite completa de CI pasó localmente con **603 pruebas y 5576 aserciones**, 
 
 ## Límites funcionales y verificación
 
+La prueba del resumen histórico de lotes fija tanto el ingreso como el establecimiento de cada lote. Así el filtro de vigencia se comprueba con las mismas fechas en cada ejecución.
+
 La ampliación de compartición del 13 de octubre de 2026 se verificó con 44 pruebas de ReportingAndAnalytics (216 aserciones), incluyendo los siete plazos, rechazo de duraciones fuera de rango, retención/limpieza, firmas con vencimientos independientes, bloqueo de exportaciones vencidas y descarga con modelo desactualizado. Frontend: 496 pruebas aprobadas, lint y build aprobados, auditoría de dependencias de producción sin vulnerabilidades y sincronización de Android/iOS con Clipboard. Chrome contra Docker Compose comprobó PDF y Excel con los siete plazos reales, copia desde el botón y el icono junto a la URL, compartición separada, apertura sin sesión y teléfono claro/oscuro. La llamada a compartir web se comprobó con una implementación controlada para evitar abrir la hoja del sistema operativo en Chrome sin interfaz; no se probó un dispositivo físico.
 
 Partidas de vacuna son opcionales para nuevos registros; los históricos carecen de dato. La pauta de alimentación se estima con la configuración vigente de cada período y “Toda la vida” representa todo el historial registrado.
@@ -292,3 +294,5 @@ Se validó con la misma imagen de gateway en ambos modos: un enlace local conser
 El creador consulta el catálogo autorizado y previsualiza cada sección con su fuente habitual. Envía las consultas en orden a POST /api/v1/exportaciones-reportes/combinadas con el formato y una clave de idempotencia. Cada consulta conserva sus columnas, agrupaciones, período y filtros. Las fuentes de saldo actual se solicitan sin fechas.
 
 La cola de reportes genera un Excel con una hoja por sección o un PDF con secciones sucesivas. Los límites se aplican a cada fuente y al conjunto completo. El historial identifica estas exportaciones con source_key igual a combined. El acceso al archivo requiere una sesión del propietario y se verifican los permisos de todas las fuentes al solicitar, generar y descargar. El formato combinado admite descarga privada.
+
+La búsqueda de opciones usa el operador `LIKE` insensible a mayúsculas del constructor de consultas de PostgreSQL. Para el filtro `contains`, `%`, `_` y la barra inversa representan caracteres literales. Las columnas se escapan con la gramática del constructor y los valores viajan como parámetros.

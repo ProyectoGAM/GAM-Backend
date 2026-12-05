@@ -17,16 +17,14 @@ use App\Models\SuppliersAndCatalogs\Product;
 use App\Models\SuppliersAndCatalogs\Supplier;
 use App\Models\SuppliersAndCatalogs\Vaccine;
 use App\Models\User;
-use Illuminate\Console\Application;
 use Illuminate\Database\Connection;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Foundation\Testing\DatabaseMigrations;
-use Illuminate\Process\Factory as ProcessFactory;
+use Illuminate\Support\Facades\Concurrency;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
-use Laravel\SerializableClosure\SerializableClosure;
 use PHPUnit\Framework\Attributes\Group;
 use Tests\TestCase;
 
@@ -34,31 +32,6 @@ use Tests\TestCase;
 final class VaccineConcurrencyTest extends TestCase
 {
     use DatabaseMigrations;
-
-    private ?string $originalAppKey = null;
-
-    protected function setUp(): void
-    {
-        parent::setUp();
-
-        $this->originalAppKey = getenv('APP_KEY') === false ? null : getenv('APP_KEY');
-        putenv('APP_KEY='.config('app.key'));
-        putenv('APP_ENV=testing');
-        putenv('DB_CONNECTION=pgsql');
-        putenv('DB_HOST=postgres');
-        putenv('DB_DATABASE='.DB::connection()->getDatabaseName());
-    }
-
-    protected function tearDown(): void
-    {
-        if ($this->originalAppKey === null) {
-            putenv('APP_KEY');
-        } else {
-            putenv('APP_KEY='.$this->originalAppKey);
-        }
-
-        parent::tearDown();
-    }
 
     /** Los procesos secundarios requieren PostgreSQL y una base aislada. */
     public function runDatabaseMigrations(): void
@@ -456,13 +429,13 @@ final class VaccineConcurrencyTest extends TestCase
     /** @param list<\Closure> $tasks @return list<mixed> */
     private function runTasks(array $tasks): array
     {
-        $command = Application::formatCommandString('invoke-serialized-closure');
+        // Preparación: propaga la conexión aislada a los procesos de Laravel.
         $environment = [
             'APP_KEY' => config('app.key'),
             'APP_ENV' => 'testing',
             'DB_CONNECTION' => 'pgsql',
-            'DB_HOST' => 'postgres',
-            'DB_PORT' => '5432',
+            'DB_HOST' => (string) config('database.connections.pgsql.host'),
+            'DB_PORT' => (string) config('database.connections.pgsql.port'),
             'DB_DATABASE' => DB::connection()->getDatabaseName(),
             'DB_USERNAME' => (string) config('database.connections.pgsql.username'),
             'DB_PASSWORD' => (string) config('database.connections.pgsql.password'),
@@ -475,23 +448,13 @@ final class VaccineConcurrencyTest extends TestCase
             'TELESCOPE_ENABLED' => 'false',
             'NIGHTWATCH_ENABLED' => 'false',
         ];
-        $results = app(ProcessFactory::class)->pool(function ($pool) use ($tasks, $command, $environment): void {
-            foreach ($tasks as $key => $task) {
-                $pool->as((string) $key)
-                    ->path(base_path())
-                    ->env([...$environment, 'LARAVEL_INVOKABLE_CLOSURE' => base64_encode(serialize(new SerializableClosure($task)))])
-                    ->timeout(30)
-                    ->command($command);
-            }
-        })->start()->wait();
+        $originalEnvironment = $_ENV;
+        $_ENV = $environment + $_ENV;
 
-        return $results->collect()->map(function ($result): mixed {
-            $decoded = json_decode($result->output(), true, flags: JSON_THROW_ON_ERROR);
-            if (! $decoded['successful']) {
-                throw new \RuntimeException((string) $decoded['message']);
-            }
-
-            return unserialize($decoded['result']);
-        })->values()->all();
+        try {
+            return Concurrency::driver('process')->run($tasks, timeout: 30);
+        } finally {
+            $_ENV = $originalEnvironment;
+        }
     }
 }

@@ -105,7 +105,7 @@ abstract class SqlReportSource implements ReportSource
         $builder = DB::query()->fromSub($this->baseQuery(), 'options')->whereNotNull($field);
         $this->scopeToUnit($builder);
         if ($search !== '') {
-            $builder->whereRaw('CAST("'.$label.'" AS TEXT) ILIKE ?', ['%'.$search.'%']);
+            $builder->whereLike($label, '%'.$search.'%');
         }
         $result = $builder->select([$field.' as value', $label.' as label'])->distinct()->orderBy('label')->orderBy('value')->paginate(50, ['*'], 'page', $page);
 
@@ -130,7 +130,7 @@ abstract class SqlReportSource implements ReportSource
                 'gte' => $builder->where($filter['field'], '>=', $filter['value']),
                 'lt' => $builder->where($filter['field'], '<', $filter['value']),
                 'lte' => $builder->where($filter['field'], '<=', $filter['value']),
-                'contains' => $builder->whereRaw('strpos(lower("'.$filter['field'].'"), lower(?)) > 0', [$filter['value']]),
+                'contains' => $builder->whereLike($filter['field'], '%'.addcslashes($filter['value'], '\\%_').'%'),
                 default => $builder->where($filter['field'], '=', $filter['value']),
             };
         }

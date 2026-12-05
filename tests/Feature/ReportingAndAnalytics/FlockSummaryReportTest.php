@@ -33,11 +33,12 @@ final class FlockSummaryReportTest extends LotsTestCase
         $this->signIn(['can_view_reports', 'can_view_flocks', 'can_view_mortality', 'can_view_egg_collections']);
         $house = PoultryHouse::factory()->create(['bird_capacity' => 500]);
         $flock = Flock::factory()->quarantined()->create(['poultry_house_id' => $house->id, 'production_unit_id' => $house->production_unit_id,
-            'entry_date' => '2026-10-01', 'current_quantity' => 80]);
+            'entry_date' => '2026-10-01', 'established_at' => '2026-10-01T00:00:00-03:00', 'current_quantity' => 80]);
         Flock::factory()->finished()->create(['poultry_house_id' => $house->id, 'production_unit_id' => $house->production_unit_id,
-            'entry_date' => '2026-10-02', 'finalized_at' => '2026-11-01T19:00:00-03:00']);
-        Flock::factory()->finished()->create(['entry_date' => '2026-09-01', 'finalized_at' => '2026-10-31T23:59:59-03:00']);
-        Flock::factory()->create(['entry_date' => '2026-11-03']);
+            'entry_date' => '2026-10-02', 'established_at' => '2026-10-02T00:00:00-03:00', 'finalized_at' => '2026-11-01T19:00:00-03:00']);
+        Flock::factory()->finished()->create(['entry_date' => '2026-09-01',
+            'established_at' => '2026-09-01T00:00:00-03:00', 'finalized_at' => '2026-10-31T23:59:59-03:00']);
+        Flock::factory()->create(['entry_date' => '2026-11-03', 'established_at' => '2026-11-03T00:00:00-03:00']);
         Flock::factory()->create(['entry_date' => '2026-10-01', 'established_at' => '2026-11-02T00:00:00-03:00']);
         foreach ([['2026-11-01T00:00:00-03:00', 3, 'recorded'], ['2026-11-01T23:59:59-03:00', 2, 'recorded'],
             ['2026-10-31T23:59:59-03:00', 90, 'recorded'], ['2026-11-02T00:00:00-03:00', 80, 'recorded'],

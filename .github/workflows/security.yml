@@ -3,8 +3,6 @@ name: Seguridad del componente
 on:
   pull_request:
     branches: [main, develop]
-  push:
-    branches: [main, develop]
   workflow_call:
     inputs:
       full_suite:
