@@ -38,6 +38,63 @@ final class StockStorageEndpointTest extends TestCase
 {
     use LazilyRefreshDatabase;
 
+    public function test_warehouse_with_positive_stock_cannot_be_deactivated_but_an_empty_one_can(): void
+    {
+        $this->admin();
+        $stocked = StockLocation::factory()->create(['type' => 'warehouse']);
+        $empty = StockLocation::factory()->create(['type' => 'warehouse']);
+        StockBalance::factory()->create(['stock_location_id' => $stocked->id, 'on_hand_quantity' => '2.000000']);
+        $this->patchJson('/api/v1/stock-locations/'.$stocked->id.'/status', ['status' => 'inactive'])->assertConflict();
+        $this->assertSame('active', $stocked->fresh()->status->value);
+        $this->assertDatabaseMissing('activity_log', ['event' => 'stock_location_status_changed', 'subject_id' => $stocked->id]);
+
+        $this->patchJson('/api/v1/stock-locations/'.$empty->id.'/status', ['status' => 'inactive'])
+            ->assertOk()->assertJsonPath('data.status', 'inactive');
+        $this->assertSame('inactive', $empty->fresh()->status->value);
+        $this->assertDatabaseHas('activity_log', ['event' => 'stock_location_status_changed', 'subject_id' => $empty->id]);
+    }
+
+    public function test_enabled_health_storage_creates_one_system_location_per_unit(): void
+    {
+        $actor = $this->admin();
+        $unit = ProductionUnit::factory()->create();
+        $otherUnit = ProductionUnit::factory()->create();
+        config(['inventory.health_stock_enabled' => true]);
+        $action = app(EnsureHealthStockLocationAction::class);
+        $location = $action->execute($unit, $actor);
+        $this->assertSame($location->id, $action->execute($unit, $actor)->id);
+        $other = $action->execute($otherUnit, $actor);
+        $this->assertNotSame($location->id, $other->id);
+        $this->assertSame(StockLocationType::Health, $location->type);
+        $this->assertTrue($location->system_managed);
+        $this->assertSame($unit->id, $location->production_unit_id);
+        $this->assertSame(1, AuditEntry::query()->where('event', 'health_stock_location_created')
+            ->where('subject_id', $location->id)->count());
+    }
+
+    public function test_storage_preparation_review_lists_incompatible_stock_without_mutating_it(): void
+    {
+        $actor = $this->admin();
+        $product = Product::factory()->create(['kind' => 'raw_material', 'base_unit' => 'g']);
+        $location = StockLocation::factory()->create([
+            'type' => 'unknown', 'production_unit_id' => ProductionUnit::factory()->create()->id,
+        ]);
+        $balance = StockBalance::factory()->create([
+            'product_id' => $product->id, 'stock_location_id' => $location->id, 'on_hand_quantity' => '8.125000',
+        ]);
+        $before = $balance->fresh()->getAttributes();
+
+        $this->artisan('inventario:preparar-almacenamiento', ['--revisar' => true])
+            ->expectsOutputToContain('8.125000')->assertSuccessful();
+        $this->assertSame(StockLocationType::Unknown, $location->fresh()->type);
+        $this->assertSame($before, $balance->fresh()->getAttributes());
+
+        $this->artisan('inventario:preparar-almacenamiento', ['--actor' => $actor->id])
+            ->expectsOutputToContain('8.125000')->assertSuccessful();
+        $this->assertSame(StockLocationType::Warehouse, $location->fresh()->type);
+        $this->assertSame($before, $balance->fresh()->getAttributes());
+    }
+
     // Flujo: verifica todas las categorías mediante la consulta pública de cada tipo explícito.
     #[DataProvider('locationKinds')]
     public function test_selector_uses_explicit_storage_type(string $type, array $expectedKinds): void
