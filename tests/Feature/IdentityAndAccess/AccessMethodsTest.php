@@ -217,4 +217,16 @@ final class AccessMethodsTest extends TestCase
         $this->assertFalse($user->fresh()->pin_enabled);
         $this->assertNull($user->fresh()->operation_pin_hash);
     }
+
+    public function test_pin_cannot_be_changed_when_pepper_is_missing(): void
+    {
+        Sanctum::actingAs($this->admin());
+        $user = User::factory()->create();
+        $user->syncRoles('delivery');
+        config(['identity.pin.pepper' => '']);
+
+        $this->putJson('/api/v1/users/'.$user->id.'/pin', ['pin' => '0012', 'pin_confirmation' => '0012'])
+            ->assertStatus(503)->assertJsonPath('code', 'IDENTITY_NOT_CONFIGURED');
+        $this->assertNull($user->fresh()->operation_pin_hash);
+    }
 }

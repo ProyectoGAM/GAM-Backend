@@ -100,6 +100,27 @@ class AuthenticationTest extends TestCase
             ->assertJsonPath('session.kind', 'personal');
     }
 
+    public function test_failed_web_login_creates_no_session_and_api_logout_invalidates_a_valid_cookie(): void
+    {
+        config(['sanctum.stateful' => ['localhost:4200']]);
+        $user = User::factory()->create(['password' => 'correct-password']);
+        $user->roles()->firstOrFail()->givePermissionTo(Permission::findOrCreate('can_login_web', 'web'));
+        $this->withHeader('Origin', 'http://localhost:4200')->withCredentials();
+        $url = '/api/v1/auth/web/login';
+        $this->postJson($url, ['email' => $user->email, 'password' => 'incorrect'])
+            ->assertUnauthorized()->assertJsonPath('code', 'INVALID_CREDENTIALS')->assertJsonMissingPath('access_token');
+        $this->assertSame(0, $user->authSessions()->count());
+
+        $login = $this->postJson($url, ['email' => $user->email, 'password' => 'correct-password'])->assertOk();
+        $cookie = $login->getCookie(config('session.cookie'), false);
+        $this->assertNotNull($cookie);
+        $this->app['auth']->forgetGuards();
+        $this->withUnencryptedCookie($cookie->getName(), $cookie->getValue())->postJson('/api/v1/auth/logout')->assertOk();
+        $this->assertNotNull($user->authSessions()->sole()->revoked_at);
+        $this->app['auth']->forgetGuards();
+        $this->getJson('/api/v1/me')->assertUnauthorized();
+    }
+
     public function test_delivery_role_can_use_web_login_with_a_personal_account(): void
     {
         $this->seed(IdentityPermissionSeeder::class);

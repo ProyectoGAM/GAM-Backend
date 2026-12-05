@@ -149,6 +149,29 @@ final class SharedDeviceAuthenticationTest extends TestCase
             'kind' => 'shared_user',
             'transport' => 'cookie',
         ]);
+
+        $session = $employee->authSessions()->sole();
+        $cookie = $response->getCookie(config('session.cookie'), false);
+        $this->assertNotNull($cookie);
+        $this->travel(5)->seconds();
+        $this->app['auth']->forgetGuards();
+        $this->withUnencryptedCookie($cookie->getName(), $cookie->getValue())
+            ->withHeader('X-GAM-Session', $session->id)
+            ->postJson('/api/v1/shared-device/web/activity')->assertOk()->assertJsonStructure(['expires_at']);
+        $this->assertTrue($session->fresh()->last_user_activity_at->greaterThan($session->last_user_activity_at));
+    }
+
+    public function test_web_local_revocation_rejects_a_bad_password_then_expires_the_device_cookie(): void
+    {
+        [, $device, $credential, $admin] = $this->sharedFixture();
+        $this->withCookie('gam_shared_device', $credential)->withCredentials();
+        $url = '/api/v1/shared-device/web/pairing';
+        $this->deleteJson($url, ['email' => $admin->email, 'password' => 'incorrect'])
+            ->assertUnauthorized()->assertJsonPath('code', 'INVALID_CREDENTIALS');
+        $this->assertNull($device->fresh()->revoked_at);
+        $this->deleteJson($url, ['email' => $admin->email, 'password' => 'password'])
+            ->assertOk()->assertCookieExpired('gam_shared_device');
+        $this->assertNotNull($device->fresh()->revoked_at);
     }
 
     public function test_local_device_revoke_requires_an_administrator_password(): void
