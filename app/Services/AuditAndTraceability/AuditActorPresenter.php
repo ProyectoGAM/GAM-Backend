@@ -10,6 +10,9 @@ final class AuditActorPresenter
 {
     public const SYSTEM_EVIDENCE = "(source = 'scheduler' OR properties::jsonb->'automatic_process' = 'true'::jsonb OR properties->'actor_snapshot'->>'kind' = 'system')";
 
+    public const KIND_MATCH = "CASE WHEN causer_id IS NOT NULL AND causer_type IN (?, ?) THEN 'person' WHEN causer_id IS NULL AND "
+        .self::SYSTEM_EVIDENCE." THEN 'system' ELSE 'unavailable' END = ?";
+
     /** @param Collection<int, AuditEntry> $entries */
     public function prepare(Collection $entries): void
     {

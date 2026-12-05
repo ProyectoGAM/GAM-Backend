@@ -367,3 +367,5 @@ aserciones, sin errores ni fallos. Se ejecutó en el contenedor local con PHP
 8.5.10, PHPUnit 12.5.34 y PostgreSQL aislado gam_testing. La ejecución de GitHub
 adjunta utilizaba PHP 8.5.12; esta comprobación local no sustituye su nueva
 ejecución remota.
+
+El filtro por clase de actor consulta una expresión SQL fija que comparte la evidencia de actor automático con las opciones de auditoría. La clase solicitada y los tipos de actor se pasan como parámetros.

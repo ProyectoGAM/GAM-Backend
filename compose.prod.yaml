@@ -103,7 +103,9 @@ services:
       - backend
 
   redis:
-    image: redis:8-alpine
+    image: gam-redis:${RELEASE_SHA:?Set RELEASE_SHA to the release commit SHA}
+    build:
+      context: ./docker/redis
     restart: unless-stopped
     user: redis
     environment:

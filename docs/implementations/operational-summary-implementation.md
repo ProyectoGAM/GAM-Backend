@@ -107,4 +107,6 @@ Los contratos están en [Lotes](../../contracts/openapi/lots.yaml), [Notificacio
 
 ## Verificación
 
+La prueba que compara el resumen y el detalle de mortalidad fija el reloj después del período consultado. Así conserva la comprobación de historial indeterminado en cualquier fecha de ejecución.
+
 La primera entrega pasó 162 pruebas con 2.040 aserciones en PostgreSQL. La incorporación de la tasa y la rectificación de entregas pasó 120 pruebas con 2.158 aserciones. La segunda regresión cubrió la apertura histórica, la compensación del cargo, el destino del sobrante, los reintentos, los permisos, el historial y la recuperación de alertas de repartos legados. Pint y PHPStan pasaron en los archivos modificados. Las migraciones se verificaron en la base de pruebas.

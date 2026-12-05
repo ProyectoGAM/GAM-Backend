@@ -22,6 +22,7 @@ final class MortalityEndpointTest extends LotsTestCase
     {
         // Preparación: registra bajas vigentes, una anulada y una de otra UP.
         config(['lots.timezone' => 'America/Montevideo']);
+        $this->travelTo(CarbonImmutable::parse('2026-11-04T12:00:00-03:00'));
         $this->signIn(['can_view_mortality']);
         $flock = $this->flock();
         $other = $this->flock();
