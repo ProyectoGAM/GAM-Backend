@@ -435,6 +435,29 @@ final class StockStorageEndpointTest extends TestCase
         }
     }
 
+    public function test_warehouse_update_preserves_identity_and_audits_reassignment(): void
+    {
+        $actor = $this->admin();
+        $unit = ProductionUnit::factory()->create();
+        $newUnit = ProductionUnit::factory()->create();
+        $url = '/api/v1/stock-locations';
+        $id = $this->postJson($url, ['name' => 'North warehouse', 'production_unit_id' => (string) $unit->id])
+            ->assertCreated()->assertJsonPath('data.production_unit.id', $unit->id)->json('data.id');
+
+        $other = StockLocation::factory()->create(['name' => 'Other warehouse']);
+        $this->postJson($url, ['name' => ' OTHER WAREHOUSE '])->assertUnprocessable()->assertJsonValidationErrors('name');
+        $this->patchJson($url.'/'.$id, ['name' => strtoupper($other->name)])->assertUnprocessable()->assertJsonValidationErrors('name');
+        $this->assertDatabaseMissing('activity_log', ['event' => 'stock_location_updated', 'subject_id' => $id]);
+
+        $this->patchJson($url.'/'.$id, ['name' => 'North warehouse', 'production_unit_id' => $newUnit->id])
+            ->assertOk()->assertJsonPath('data.id', $id)->assertJsonPath('data.production_unit.id', $newUnit->id);
+
+        $this->getJson($url.'/'.$id)->assertOk()->assertJsonPath('data.id', $id)
+            ->assertJsonPath('data.name', 'North warehouse')->assertJsonPath('data.status', 'active')
+            ->assertJsonPath('data.production_unit.id', $newUnit->id);
+        $this->assertDatabaseHas('activity_log', ['event' => 'stock_location_updated', 'subject_id' => $id, 'causer_id' => $actor->id]);
+    }
+
     // Flujo: protege sanidad por su tipo incluso si un registro antiguo no tiene la marca técnica.
     public function test_health_location_cannot_be_reassigned_or_deactivated_through_generic_endpoints(): void
     {
