@@ -16,6 +16,63 @@ final class SharedDeviceAuthenticationTest extends TestCase
 {
     use LazilyRefreshDatabase;
 
+    public function test_web_pairing_requires_recent_password_and_revocation_blocks_the_new_device(): void
+    {
+        [$employee, , , $admin] = $this->sharedFixture();
+        config(['sanctum.stateful' => ['localhost:4200']]);
+        $this->withHeader('Origin', 'http://localhost:4200')->withCredentials();
+        $signIn = function () use ($admin): void {
+            $login = $this->postJson('/api/v1/auth/web/login', [
+                'email' => $admin->email, 'password' => 'password',
+            ])->assertOk();
+            $cookie = $login->getCookie(config('session.cookie'), false);
+            $this->assertNotNull($cookie);
+            $this->withUnencryptedCookie($cookie->getName(), $cookie->getValue());
+            $this->app['auth']->forgetGuards();
+        };
+        $signIn();
+        $payload = ['name' => 'New tablet', 'up_id' => $employee->production_unit_id];
+        $this->postJson('/api/v1/shared-devices/codes', $payload)
+            ->assertForbidden()->assertJsonPath('code', 'REAUTHENTICATION_REQUIRED');
+        $this->postJson('/api/v1/auth/web/confirm-password', ['password' => 'incorrect'])
+            ->assertUnauthorized()->assertJsonPath('code', 'INVALID_CREDENTIALS');
+        $this->postJson('/api/v1/auth/web/confirm-password', ['password' => 'password'])->assertOk();
+        $this->assertNotNull($admin->authSessions()->sole()->password_confirmed_at);
+        $pairing = $this->postJson('/api/v1/shared-devices/codes', $payload)->assertCreated();
+
+        $redeemed = $this->postJson('/api/v1/auth/web/pairing', ['code' => $pairing->json('code')])
+            ->assertCreated()->assertCookie('gam_shared_device')->assertJsonMissingPath('device_token')
+            ->assertJsonPath('device.up_id', $employee->production_unit_id);
+        $deviceId = $redeemed->json('device.id');
+        $deviceCookie = $redeemed->getCookie('gam_shared_device', false);
+        $this->assertNotNull($deviceCookie);
+        $this->withUnencryptedCookie($deviceCookie->getName(), $deviceCookie->getValue());
+        $this->getJson('/api/v1/shared-device/web')->assertOk()->assertJsonPath('data.id', $deviceId);
+
+        $signIn();
+        $this->postJson('/api/v1/auth/web/confirm-password', ['password' => 'password'])->assertOk();
+        $this->getJson('/api/v1/shared-devices')->assertOk()->assertJsonFragment(['id' => $deviceId, 'revoked_at' => null]);
+        $this->deleteJson('/api/v1/shared-devices/'.$deviceId.'/pairing')->assertOk();
+        $this->assertNotNull(SharedDevice::query()->findOrFail($deviceId)->revoked_at);
+        $this->getJson('/api/v1/shared-device/web')->assertUnauthorized();
+        $this->postJson('/api/v1/auth/web/logout')->assertOk();
+        $this->app['auth']->forgetGuards();
+        $this->getJson('/api/v1/me')->assertUnauthorized();
+    }
+
+    public function test_finalizing_the_shared_session_invalidates_the_native_token(): void
+    {
+        [$employee, , $credential] = $this->sharedFixture();
+        $this->withHeader('X-Shared-Device-Token', $credential)
+            ->postJson('/api/v1/shared-device/login-pin', [
+                'user_id' => $employee->id, 'pin' => '0007',
+            ])->assertOk();
+        $session = $employee->authSessions()->sole();
+        $this->postJson('/api/v1/shared-device/finalize', ['session_id' => $session->id])->assertOk();
+        $this->assertSame('employee_logout', $session->fresh()->revoked_reason);
+        $this->assertSame(0, $employee->tokens()->count());
+    }
+
     public function test_native_pin_login_preserves_leading_zero_and_emits_shared_context(): void
     {
         [$employee, $device, $credential] = $this->sharedFixture();

@@ -196,4 +196,25 @@ final class AccessMethodsTest extends TestCase
 
         return $admin;
     }
+
+    public function test_admin_can_unlock_then_disable_a_pin(): void
+    {
+        Sanctum::actingAs($this->admin());
+        $user = User::factory()->create();
+        $user->syncRoles('delivery');
+        $user->forceFill([
+            'operation_pin_hash' => app(PinHasher::class)->hash('0012'),
+            'pin_failed_attempts' => 4,
+            'pin_daily_failed_attempts' => 4,
+            'pin_locked_until' => now()->addHour(),
+        ])->save();
+
+        $this->postJson('/api/v1/users/'.$user->id.'/pin/unlock')->assertOk();
+        $this->assertSame(0, $user->fresh()->pin_failed_attempts);
+        $this->assertSame(0, $user->fresh()->pin_daily_failed_attempts);
+        $this->assertNull($user->fresh()->pin_locked_until);
+        $this->deleteJson('/api/v1/users/'.$user->id.'/pin')->assertOk();
+        $this->assertFalse($user->fresh()->pin_enabled);
+        $this->assertNull($user->fresh()->operation_pin_hash);
+    }
 }
