@@ -677,6 +677,7 @@ final class WeighingEndpointTest extends LotsTestCase
     // Flujo: una sesión web compartida sólo acepta la cookie de dispositivo y no el encabezado nativo.
     public function test_shared_web_weighing_requires_cookie_device_transport(): void
     {
+        config(['sanctum.stateful' => ['localhost:4200']]);
         // Preparación: crea un empleado y dispositivo compartido para el login web real.
         [$employee, , $credential] = $this->sharedFixture();
         $employee->roles()->firstOrFail()->givePermissionTo(Permission::findOrCreate('can_view_weighings', 'web'));

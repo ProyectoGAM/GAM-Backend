@@ -71,6 +71,7 @@ class AuthenticationTest extends TestCase
 
     public function test_web_login_uses_a_cookie_session_without_emitting_a_token(): void
     {
+        config(['sanctum.stateful' => ['localhost:4200']]);
         // Preparación: crea una cuenta con permiso de login web.
         $user = User::factory()->create([
             'email' => 'web-login@example.test',
@@ -79,7 +80,7 @@ class AuthenticationTest extends TestCase
         $user->roles()->firstOrFail()->givePermissionTo(Permission::findOrCreate('can_login_web', 'web'));
 
         // Acción: inicia la sesión stateful desde el origen permitido.
-        $this->withHeader('Origin', 'http://localhost:4200')
+        $login = $this->withHeader('Origin', 'http://localhost:4200')
             ->postJson('/api/v1/auth/web/login', [
                 'email' => 'web-login@example.test',
                 'password' => 'correct-password',
@@ -89,7 +90,10 @@ class AuthenticationTest extends TestCase
             ->assertJsonMissingPath('access_token');
 
         // Verificación: la cookie conserva la sesión al consultar el perfil.
-        $this->withHeader('Origin', 'http://localhost:4200')
+        $cookie = $login->getCookie(config('session.cookie'), false);
+        $this->assertNotNull($cookie);
+        $this->app['auth']->forgetGuards();
+        $this->withCredentials()->withUnencryptedCookie($cookie->getName(), $cookie->getValue())
             ->getJson('/api/v1/me')
             ->assertOk()
             ->assertJsonPath('data.id', $user->id)
