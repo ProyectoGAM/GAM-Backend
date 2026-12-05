@@ -21,6 +21,26 @@ final class VehicleEndpointTest extends TestCase
 {
     use LazilyRefreshDatabase;
 
+    public function test_active_usage_replay_is_idempotent_but_changed_or_new_requests_cannot_reserve_it_again(): void
+    {
+        $this->administrator();
+        $vehicle = Vehicle::factory()->create();
+        $url = '/api/v1/vehiculos/'.$vehicle->public_id.'/usos';
+        $payload = [
+            'purpose' => 'Inspection', 'odometer_km' => '0250.00',
+            'idempotency_key' => (string) Str::uuid(),
+        ];
+        $id = $this->postJson($url, $payload)->assertCreated()->json('data.public_id');
+        $this->postJson($url, [...$payload, 'odometer_km' => '250'])
+            ->assertCreated()->assertJsonPath('data.public_id', $id);
+        $this->postJson($url, [...$payload, 'purpose' => 'Delivery'])
+            ->assertUnprocessable()->assertJsonValidationErrors('vehicle_id');
+        $this->postJson($url, [...$payload, 'idempotency_key' => (string) Str::uuid()])
+            ->assertUnprocessable()->assertJsonValidationErrors('vehicle_id');
+        $this->assertSame($id, VehicleUsage::query()->where('vehicle_id', $vehicle->id)->sole()->public_id);
+        $this->assertDatabaseCount('vehicle_meter_readings', 1);
+    }
+
     public function test_retirement_is_blocked_during_active_usage_and_records_one_status_transition(): void
     {
         $actor = $this->administrator();
