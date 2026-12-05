@@ -8,9 +8,11 @@ use App\Models\AuditAndTraceability\AuditEntry;
 use App\Models\IdentityAndAccess\AuthSession;
 use App\Models\Lots\Flock;
 use App\Models\Lots\FlockMovement;
+use App\Models\Lots\Weighing;
 use App\Models\SharedDevice;
 use App\Models\User;
 use App\Services\IdentityAndAccess\PinHasher;
+use Carbon\CarbonImmutable;
 use Database\Seeders\IdentityPermissionSeeder;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Str;
@@ -20,6 +22,30 @@ use Symfony\Component\HttpFoundation\Cookie;
 
 final class WeighingEndpointTest extends LotsTestCase
 {
+    public function test_weighing_list_and_evolution_apply_flock_mode_and_local_day_filters(): void
+    {
+        config(['lots.timezone' => 'America/Montevideo']);
+        $actor = $this->signIn(['can_view_weighings']);
+        $flock = $this->flock();
+        $records = Weighing::factory()->for($flock)->state(['created_by' => $actor->id]);
+        $included = $records->create(['occurred_at' => CarbonImmutable::parse('2026-11-01T03:00:00Z')]);
+        $records->create(['occurred_at' => CarbonImmutable::parse('2026-11-01T02:59:59Z')]);
+        $records->create(['occurred_at' => CarbonImmutable::parse('2026-11-02T03:00:00Z')]);
+        $records->create(['occurred_at' => $included->occurred_at, 'mode' => 'group']);
+        $other = $this->flock();
+        Weighing::factory()->for($other)->create([
+            'created_by' => $actor->id,
+            'occurred_at' => CarbonImmutable::parse('2026-11-01T03:00:00Z'),
+        ]);
+
+        $filters = "flock_id={$flock->public_id}&mode=individual&date_from=2026-11-01&date_to=2026-11-01";
+        $this->getJson("/api/v1/pesajes?{$filters}")->assertOk()
+            ->assertJsonPath('meta.total', 1)->assertJsonPath('data.0.id', $included->public_id);
+        $this->getJson("/api/v1/pesajes/evolucion?{$filters}&unit=kg")->assertOk()
+            ->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $included->public_id)
+            ->assertJsonPath('data.0.average_weight', ['value' => '0.020000', 'unit' => 'kg']);
+    }
+
     /** Crea la admisión histórica con un actor explícito para pruebas sin guard simulado. */
     private function flockWithHistoryAs(int $quantity, int $createdBy): Flock
     {
