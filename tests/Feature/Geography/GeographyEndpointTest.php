@@ -14,6 +14,48 @@ final class GeographyEndpointTest extends TestCase
 {
     use LazilyRefreshDatabase;
 
+    public function test_locality_can_move_between_departments_without_overwriting_its_name(): void
+    {
+        $old = Department::factory()->create();
+        $new = Department::factory()->create();
+        $locality = Locality::factory()->create(['department_id' => $old->id, 'name' => 'Santa Clara']);
+        $url = '/api/v1/localities/'.$locality->id;
+        Sanctum::actingAs(User::factory()->create(), ['*']);
+        $this->patchJson($url, ['department_id' => $new->id])->assertForbidden();
+
+        $actor = $this->userWithPermissions(['can_manage_geography']);
+        Sanctum::actingAs($actor, ['*']);
+        $this->patchJson($url, [])->assertUnprocessable()->assertJsonValidationErrors('request');
+        $this->patchJson($url, ['department_id' => 'invalid'])->assertUnprocessable()->assertJsonValidationErrors('department_id');
+        $collision = Locality::factory()->create(['department_id' => $new->id, 'name' => 'Santa Clara']);
+        $this->patchJson($url, ['department_id' => $new->id])->assertUnprocessable()->assertJsonValidationErrors('name');
+        $this->assertSame($old->id, $locality->fresh()->department_id);
+        $this->patchJson($url, ['name' => 'Santa Clara Norte'])->assertOk()
+            ->assertJsonPath('data.department_id', $old->id)->assertJsonPath('data.name', 'Santa Clara Norte');
+        $this->patchJson($url, ['department_id' => $new->id])->assertOk()
+            ->assertJsonPath('data.department_id', $new->id)->assertJsonPath('data.name', 'Santa Clara Norte');
+        $this->assertSame('Santa Clara', $collision->fresh()->name);
+        $this->assertDatabaseHas('localities', ['id' => $locality->id, 'department_id' => $new->id, 'normalized_name' => 'santa clara norte']);
+        $this->assertDatabaseHas('activity_log', ['event' => 'locality_updated', 'subject_id' => $locality->id, 'causer_id' => $actor->id]);
+    }
+
+    public function test_department_rename_preserves_localities_and_rejects_a_duplicate(): void
+    {
+        $actor = $this->userWithPermissions(['can_manage_geography']);
+        Sanctum::actingAs($actor, ['*']);
+        $department = Department::factory()->create(['name' => 'County One']);
+        Department::factory()->create(['name' => 'County Two']);
+        $locality = Locality::factory()->create(['department_id' => $department->id]);
+        $url = '/api/v1/departments/'.$department->id;
+
+        $this->patchJson($url, ['name' => '  COUNTY TWO  '])->assertUnprocessable()->assertJsonValidationErrors('name');
+        $this->assertSame('County One', $department->fresh()->name);
+        $this->patchJson($url, ['name' => 'County Three'])->assertOk()->assertJsonPath('data.name', 'County Three');
+        $this->assertDatabaseHas('departments', ['id' => $department->id, 'normalized_name' => 'county three']);
+        $this->assertSame($department->id, $locality->fresh()->department_id);
+        $this->assertDatabaseHas('activity_log', ['event' => 'department_updated', 'subject_id' => $department->id, 'causer_id' => $actor->id]);
+    }
+
     // Flujo: solicita departamentos sin sesión y verifica la respuesta no autorizada.
     public function test_returns_401_when_departamentos_are_requested_without_authentication(): void
     {
