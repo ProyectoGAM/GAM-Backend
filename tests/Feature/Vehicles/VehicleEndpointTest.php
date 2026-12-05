@@ -10,6 +10,7 @@ use App\Models\Vehicles\VehicleUsage;
 use App\Services\IdentityAndAccess\PinHasher;
 use Database\Seeders\IdentityPermissionSeeder;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
+use Illuminate\Filesystem\FilesystemAdapter;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -188,6 +189,30 @@ final class VehicleEndpointTest extends TestCase
         $this->post($path, $file(), ['Accept' => 'application/json'])->assertInternalServerError();
         $this->assertDatabaseCount('vehicle_maintenance_documents', 1);
         $this->assertCount(2, Storage::disk('local')->allFiles());
+    }
+
+    public function test_failed_private_storage_write_does_not_create_document_or_fuel_records(): void
+    {
+        $this->administrator();
+        $vehicle = Vehicle::factory()->create();
+        $url = '/api/v1/vehiculos/'.$vehicle->public_id;
+        $maintenance = $this->postJson($url.'/mantenimientos', [
+            'type' => 'corrective', 'description' => 'Service', 'idempotency_key' => (string) Str::uuid(),
+        ])->assertCreated()->json('data.public_id');
+        $disk = $this->mock(FilesystemAdapter::class);
+        $disk->shouldReceive('putFileAs')->twice()->andReturn(false);
+        Storage::shouldReceive('disk')->with('local')->andReturn($disk);
+
+        $pdf = static fn () => UploadedFile::fake()->createWithContent('receipt.pdf', "%PDF-1.4\n");
+        $this->post($url.'/combustible', [
+            'liters' => 5, 'fuel_type' => 'diesel', 'amount' => '100',
+            'idempotency_key' => (string) Str::uuid(), 'receipt' => $pdf(),
+        ], ['Accept' => 'application/json'])->assertInternalServerError();
+        $this->post($url.'/mantenimientos/'.$maintenance.'/documentos', [
+            'title' => 'Invoice', 'document_type' => 'invoice', 'file' => $pdf(),
+        ], ['Accept' => 'application/json'])->assertInternalServerError();
+        $this->assertDatabaseCount('vehicle_fuel_entries', 0);
+        $this->assertDatabaseCount('vehicle_maintenance_documents', 0);
     }
 
     /** @comment Preparación: crea una cuenta administrativa con permisos del catálogo de flota. */
