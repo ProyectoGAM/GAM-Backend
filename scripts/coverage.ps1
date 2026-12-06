@@ -10,6 +10,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+$source = Split-Path -Parent $PSScriptRoot
 $compose = @('compose', '--project-directory', $root, '-f', (Join-Path $root 'compose.dev.yaml'))
 $report = Join-Path $root 'GAM-Backend\coverage'
 $html = Join-Path $report 'html\index.html'
@@ -28,8 +29,18 @@ $phpunit = @()
 if ($Suite) { $phpunit += @('--testsuite', $Suite) }
 if ($Filter) { $phpunit += @('--filter', $Filter) }
 $started = [DateTime]::UtcNow
-docker @compose run --rm --no-deps -T -e XDEBUG_MODE=off api php scripts/coverage.php @phpunit
-$code = $LASTEXITCODE
+$work = New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) ('gam-coverage-' + [guid]::NewGuid()))
+try {
+    docker @compose run --rm --no-deps -T -e XDEBUG_MODE=off `
+        -v "${source}:/coverage-source:ro" -v "$($work.FullName):/coverage-work" api php scripts/coverage.php @phpunit
+    $code = $LASTEXITCODE
+} finally {
+    $resolved = (Resolve-Path -LiteralPath $work.FullName).Path
+    if ((Split-Path -Parent $resolved) -eq [IO.Path]::GetTempPath().TrimEnd('\') -and
+        (Split-Path -Leaf $resolved) -match '^gam-coverage-[a-f0-9-]+$') {
+        Remove-Item -LiteralPath $resolved -Recurse -Force
+    }
+}
 
 Write-Host "Informes: $report"
 if ((Test-Path -LiteralPath $metadata) -and (Get-Item -LiteralPath $metadata).LastWriteTimeUtc -ge $started) {

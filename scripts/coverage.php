@@ -87,20 +87,23 @@ function gitOutput(string $root, string ...$arguments): string
         throw new RuntimeException('No se pudo leer la revision del backend. Reconstruya la imagen de desarrollo de api.');
     }
 
-    return trim($output);
+    return rtrim($output, "\r\n");
 }
 
-/** @return array{sha: string, branch: string, state: string} */
+/** @return array{sha: string, branch: string, state: string, status: string} */
 function backendRevision(string $root): array
 {
     if (gitOutput($root, 'rev-parse', '--show-toplevel') !== $root) {
         throw new RuntimeException('El codigo montado no es la raiz Git del backend.');
     }
 
+    $status = gitOutput($root, 'status', '--porcelain=v1', '--untracked-files=all');
+
     return [
         'sha' => gitOutput($root, 'rev-parse', '--verify', 'HEAD'),
         'branch' => gitOutput($root, 'rev-parse', '--abbrev-ref', 'HEAD'),
-        'state' => gitOutput($root, 'status', '--porcelain=v1', '--untracked-files=normal') === '' ? 'clean' : 'modified',
+        'state' => $status === '' ? 'clean' : 'modified',
+        'status' => $status,
     ];
 }
 
@@ -231,15 +234,18 @@ try {
 
     $root = dirname(__DIR__);
     putenv('GIT_OPTIONAL_LOCKS=0');
-    $revision = backendRevision($root);
+    // El montaje de Compose oculta archivos versionados bajo storage/ y otros volúmenes.
+    $sourceRoot = '/coverage-source';
+    $revision = backendRevision($sourceRoot);
     $files = phpFiles("$root/app");
     if ($files === []) {
         throw new RuntimeException('No se encontraron archivos PHP en app/.');
     }
 
-    $runDirectory = "$scratch/".bin2hex(random_bytes(8));
-    if (! mkdir($runDirectory, 0700)) {
-        throw new RuntimeException('No se pudo preparar el directorio de informes de esta ejecucion.');
+    // HTML y la caché de PHPUnit no caben de forma fiable en el tmpfs de /tmp.
+    $runDirectory = '/coverage-work';
+    if (! is_writable($runDirectory)) {
+        throw new RuntimeException('No se pudo escribir en el directorio temporal de informes. Use scripts/coverage.ps1.');
     }
     coverageConfiguration($root, "$runDirectory/phpunit.xml", $files);
 
@@ -266,12 +272,13 @@ try {
     $phpunitPassed = $exitCode === 0 && $counts !== null && $counts['tests'] > 0
         && $counts['failures'] === 0 && $counts['errors'] === 0;
     $inventoryMatches = $files === $currentFiles;
-    $revisionMatches = backendRevision($root) === $revision;
+    $finalRevision = backendRevision($sourceRoot);
+    $revisionMatches = $finalRevision === $revision;
     $hashes = [];
     foreach ([
         'clover.xml' => (bool) $clover,
         'junit.xml' => $counts !== null,
-        'summary.txt' => is_file("$runDirectory/summary.txt"),
+        'summary.txt' => is_file("$runDirectory/summary.txt") && filesize("$runDirectory/summary.txt") > 0,
         'html/index.html' => is_file("$runDirectory/html/index.html"),
     ] as $report => $ready) {
         $hashes[$report] = null;
@@ -298,7 +305,10 @@ try {
     $metadata = [
         'started_at' => $startedAt,
         'finished_at' => gmdate(DATE_ATOM),
-        'backend' => $revision + ['revision_matches_at_end' => $revisionMatches],
+        'backend' => $revision + [
+            'revision_matches_at_end' => $revisionMatches,
+            'status_at_end' => $finalRevision['status'],
+        ],
         'runtime' => [
             'php' => PHP_VERSION,
             'phpunit' => Version::id(),
