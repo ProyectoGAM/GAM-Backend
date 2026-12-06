@@ -104,6 +104,12 @@ RUN set -eux; \
 
 FROM vendor AS development
 
+COPY --from=mlocati/php-extension-installer:2 /usr/bin/install-php-extensions /usr/local/bin/install-php-extensions
+RUN apk add --no-cache git \
+    && install-php-extensions xdebug-3.5.3 \
+    && rm -f /usr/local/bin/install-php-extensions \
+    && printf 'xdebug.mode="off"\nxdebug.start_with_request=no\n' > /usr/local/etc/php/conf.d/zz-xdebug-local.ini
+
 ENV APP_ENV=local \
     APP_DEBUG=true
 

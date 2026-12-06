@@ -17,6 +17,9 @@ use App\Models\Lots\EggCollection;
 use App\Models\Lots\Flock;
 use App\Models\Lots\FlockMovement;
 use App\Models\Lots\MortalityRecord;
+use App\Models\ManagementPlans\FlockPlan;
+use App\Models\ManagementPlans\FlockPlanActivity;
+use App\Models\ManagementPlans\FlockPlanRevision;
 use App\Models\Notifications\OperationalAlert;
 use App\Models\SharedDevice;
 use App\Models\SuppliersAndCatalogs\Product;
@@ -195,6 +198,28 @@ final class ProductionUnitIsolationTest extends TestCase
         $this->assertSame($other->id, $user->fresh()->production_unit_id);
         $this->assertTrue($user->fresh()->usesDevicePin());
         $this->assertSame(0, $user->authSessions()->whereNull('revoked_at')->count());
+    }
+
+    public function test_plan_revisions_and_activities_follow_the_flock_unit(): void
+    {
+        [$user] = $this->fixture();
+        $other = ProductionUnit::factory()->create();
+        $revision = fn (ProductionUnit $unit): FlockPlanRevision => FlockPlanRevision::factory()->for(
+            FlockPlan::factory()->for(Flock::factory()->state([
+                'poultry_house_id' => PoultryHouse::factory()->for($unit),
+            ])), 'plan',
+        )->create();
+        $ownRevision = $revision($user->productionUnit);
+        $foreignRevision = $revision($other);
+        $ownActivity = FlockPlanActivity::factory()->for($ownRevision, 'revision')->create();
+        $foreignActivity = FlockPlanActivity::factory()->for($foreignRevision, 'revision')->create();
+        $access = app(ProductionUnitAccess::class);
+
+        $this->assertTrue($access->allows($user, $ownRevision));
+        $this->assertFalse($access->allows($user, $foreignRevision));
+        $this->assertTrue($access->allows($user, $ownActivity));
+        $this->assertFalse($access->allows($user, $foreignActivity));
+        $this->assertNull($access->unitId());
     }
 
     /** Los recursos globales y la administración no se habilitan desde una sesión restringida. */

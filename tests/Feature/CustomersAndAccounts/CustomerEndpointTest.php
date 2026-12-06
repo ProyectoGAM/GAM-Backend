@@ -4,6 +4,7 @@ namespace Tests\Feature\CustomersAndAccounts;
 
 use App\Models\AuditAndTraceability\AuditEntry;
 use App\Models\CustomersAndAccounts\Customer;
+use App\Models\CustomersAndAccounts\CustomerAccount;
 use App\Models\User;
 use Database\Seeders\IdentityPermissionSeeder;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
@@ -16,6 +17,24 @@ use Tests\TestCase;
 final class CustomerEndpointTest extends TestCase
 {
     use LazilyRefreshDatabase;
+
+    public function test_customer_list_filters_account_sign_and_customer_status_independently(): void
+    {
+        $this->admin();
+        $customers = [];
+        foreach (['debt' => '12.000', 'settled' => '0.000', 'credit' => '-8.000'] as $kind => $balance) {
+            $customers[$kind] = Customer::factory()->create();
+            CustomerAccount::factory()->for($customers[$kind])->create(['balance' => $balance]);
+        }
+        CustomerAccount::factory()->for(Customer::factory()->create(['status' => 'inactive']))
+            ->create(['balance' => '18.000']);
+
+        foreach ($customers as $kind => $expected) {
+            $this->getJson('/api/v1/clientes?status=active&account_status='.$kind)->assertOk()
+                ->assertJsonPath('meta.total', 1)->assertJsonPath('data.0.id', $expected->public_id);
+        }
+        $this->getJson('/api/v1/clientes?account_status=debt')->assertOk()->assertJsonPath('meta.total', 2);
+    }
 
     private function admin(): User
     {

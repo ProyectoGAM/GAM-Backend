@@ -30,6 +30,45 @@ final class DeliveryFinancialTest extends TestCase
 {
     use LazilyRefreshDatabase;
 
+    public function test_invalid_active_corrections_preserve_the_stop_stock_and_customer_charge(): void
+    {
+        $this->driver();
+        $customer = Customer::factory()->withAccount()->create();
+        [$deliveryId, $presentation, $unit] = $this->start();
+        $event = (string) Str::uuid();
+        $stopId = $this->postJson('/api/v1/repartos/'.$deliveryId.'/entregas', [
+            'client_reference' => $customer->public_id, 'status' => 'delivered', 'accounting_version' => 2, 'client_event_id' => $event,
+            'items' => [['unit' => $presentation->code, 'amount' => '0.5', 'eggs_per_unit' => 24]],
+            'payment' => ['amount' => '0'],
+        ], ['Idempotency-Key' => $event])->assertOk()->json('data.id');
+
+        $path = '/api/v1/repartos/'.$deliveryId.'/entregas/'.$stopId.'/rectificaciones';
+        $base = ['version' => 1, 'motivo' => 'Correct loaded presentation'];
+        foreach ([
+            [['cantidad_entregada' => 6], 'lineas'],
+            [['lineas' => [['indice' => 1, 'cantidad' => '0.5']]], 'lineas'],
+            [['lineas' => [['indice' => 0, 'cantidad' => '1']]], 'lineas'],
+            [['lineas' => [['indice' => 0, 'cantidad' => '0.1']]], 'lineas'],
+            [['lineas' => [['indice' => 0, 'cantidad' => '0.5']]], 'cantidad_entregada'],
+            [['lineas' => [['indice' => 0, 'cantidad' => '0.25']], 'return_production_unit_id' => $unit->id], 'return_production_unit_id'],
+        ] as [$change, $field]) {
+            $this->postJson($path, $base + $change, ['Idempotency-Key' => (string) Str::uuid()])
+                ->assertUnprocessable()->assertJsonValidationErrors($field);
+        }
+
+        $admin = User::factory()->create();
+        $admin->syncRoles('admin');
+        Sanctum::actingAs($admin, ['api:access']);
+        $this->postJson($path, $base + ['lineas' => [['indice' => 0, 'cantidad' => '0.25']]],
+            ['Idempotency-Key' => (string) Str::uuid()])->assertConflict();
+        $this->getJson('/api/v1/clientes/'.$customer->public_id.'/entregas?per_page=1')->assertOk()
+            ->assertJsonPath('data.0.id', $stopId)->assertJsonPath('data.0.delivery_id', $deliveryId)
+            ->assertJsonPath('data.0.version', 1)->assertJsonPath('data.0.delivered_quantity', 12);
+        $this->assertDatabaseHas('customer_accounts', ['customer_id' => $customer->id, 'balance' => '50.500']);
+        $this->assertDatabaseCount('customer_account_movements', 1);
+        $this->assertDatabaseCount('egg_stock_transactions', 1);
+    }
+
     // Flujo: una rectificación reduce el cargo y conserva el pago, el reintento y la historia.
     public function test_active_shortfall_rectification_compensates_the_sale_and_preserves_payments(): void
     {
