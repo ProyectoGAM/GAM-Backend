@@ -27,6 +27,28 @@ final class VaccineEndpointTest extends TestCase
 {
     use LazilyRefreshDatabase;
 
+    public function test_admin_can_reassign_a_vaccine_and_repeat_an_unchanged_update(): void
+    {
+        Sanctum::actingAs($this->admin(), ['*']);
+        $vaccine = Vaccine::factory()->create(['description' => 'Original description', 'details' => 'Old instructions']);
+        $replacement = Supplier::factory()->create(['name' => 'Replacement supplier']);
+        $inactive = Supplier::factory()->create(['status' => SupplierStatus::Inactive]);
+        $path = '/api/v1/vacunas/'.$vaccine->public_id;
+
+        $this->patchJson($path, ['descripcion' => 'Rejected change', 'proveedor_id' => $inactive->id])->assertConflict();
+        $this->assertSame('Original description', $vaccine->fresh()->description);
+
+        $payload = ['descripcion' => 'Updated description', 'detalles' => null, 'proveedor_id' => $replacement->id];
+        $this->patchJson($path, $payload)->assertOk()
+            ->assertJsonPath('data.descripcion', 'Updated description')
+            ->assertJsonPath('data.detalles', null)
+            ->assertJsonPath('data.proveedor.nombre_al_asociar', 'Replacement supplier');
+        $this->patchJson($path, $payload)->assertOk()->assertJsonPath('data.proveedor.id', $replacement->id);
+        $this->getJson($path)->assertOk()->assertJsonPath('data.producto_id', $vaccine->product_id);
+        $this->assertSame($replacement->id, $vaccine->fresh()->supplier_id);
+        $this->assertSame(1, AuditEntry::query()->where('event', 'vaccine_updated')->count());
+    }
+
     // Flujo: crea una vacuna nueva y conserva su identidad de inventario sin movimientos.
     public function test_admin_creates_vaccine_and_replays_its_current_representation(): void
     {

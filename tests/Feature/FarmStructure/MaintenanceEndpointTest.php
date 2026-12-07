@@ -23,6 +23,28 @@ use Tests\TestCase;
 
 final class MaintenanceEndpointTest extends TestCase
 {
+    public function test_correcting_the_responsible_user_updates_the_snapshot_and_keeps_the_original_in_audit(): void
+    {
+        $maintenance = Maintenance::factory()->create();
+        $replacement = User::factory()->create(['name' => 'Replacement technician']);
+        Sanctum::actingAs($this->userWithPermissions(['can_manage_poultry_houses']), ['*']);
+
+        $this->patchJson("/api/v1/maintenances/{$maintenance->id}", [
+            'version' => $maintenance->version,
+            'reason' => 'The service record identified the wrong technician',
+            'responsible_user_id' => $replacement->id,
+        ])->assertOk()
+            ->assertJsonPath('data.responsible', ['id' => $replacement->id, 'name' => $replacement->name])
+            ->assertJsonPath('data.version', $maintenance->version + 1);
+
+        $this->assertDatabaseHas('maintenances', [
+            'id' => $maintenance->id, 'responsible_user_id' => $replacement->id, 'responsible_name' => $replacement->name,
+        ]);
+        $changes = AuditEntry::query()->where('event', 'maintenance_corrected')->sole()->attribute_changes;
+        $this->assertSame($maintenance->responsible_user_id, $changes['old']['responsible_user_id']);
+        $this->assertSame($replacement->id, $changes['new']['responsible_user_id']);
+    }
+
     use LazilyRefreshDatabase;
 
     // Flujo: registra un hecho pasado con precisión monetaria y auditoría en la misma operación.

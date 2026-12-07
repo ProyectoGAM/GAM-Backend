@@ -10,17 +10,82 @@ use App\Models\FarmStructure\PoultryHouse;
 use App\Models\FarmStructure\ProductionUnit;
 use App\Models\Lots\Breed;
 use App\Models\Lots\Flock;
+use App\Models\Lots\FlockMovement;
 use App\Models\ManagementPlans\PlanTemplate;
 use App\Models\SuppliersAndCatalogs\Supplier;
 use App\Models\User;
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Str;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use RuntimeException;
 
 final class FlockEndpointTest extends LotsTestCase
 {
+    public function test_flock_listing_includes_both_entry_date_bounds_and_excludes_adjacent_days(): void
+    {
+        $this->signIn(['can_view_flocks']);
+        $before = Flock::factory()->create(['entry_date' => '2026-10-31']);
+        $first = Flock::factory()->create(['entry_date' => '2026-11-01']);
+        $last = Flock::factory()->create(['entry_date' => '2026-11-02']);
+        $after = Flock::factory()->create(['entry_date' => '2026-11-03']);
+
+        $this->getJson('/api/v1/flocks?date_from=2026-11-01&date_to=2026-11-02')->assertOk()
+            ->assertJsonPath('meta.total', 2)
+            ->assertJsonPath('data.0.id', $last->public_id)->assertJsonPath('data.1.id', $first->public_id)
+            ->assertJsonMissing(['id' => $before->public_id])->assertJsonMissing(['id' => $after->public_id]);
+    }
+
+    public function test_flock_history_includes_only_movements_within_the_local_calendar_day(): void
+    {
+        config(['lots.timezone' => 'America/Montevideo']);
+        $actor = $this->signIn(['can_view_flocks']);
+        $flock = $this->flock();
+        $movements = FlockMovement::factory()->state(['destination_flock_id' => $flock->id, 'created_by' => $actor->id]);
+        $movements->create(['occurred_at' => CarbonImmutable::parse('2026-11-01T02:59:59Z')]);
+        $first = $movements->create(['occurred_at' => CarbonImmutable::parse('2026-11-01T03:00:00Z')]);
+        $last = $movements->create(['occurred_at' => CarbonImmutable::parse('2026-11-02T02:59:59Z')]);
+        $movements->create(['occurred_at' => CarbonImmutable::parse('2026-11-02T03:00:00Z')]);
+        $movements->create(['destination_flock_id' => $this->flock()->id, 'occurred_at' => $first->occurred_at]);
+
+        $this->getJson("/api/v1/flocks/{$flock->public_id}/history?date_from=2026-11-01&date_to=2026-11-01")->assertOk()
+            ->assertJsonPath('meta.total', 2)
+            ->assertJsonPath('data.0.id', $last->public_id)->assertJsonPath('data.1.id', $first->public_id);
+    }
+
+    #[TestWith(['current_quantity', 'La redistribución no conserva la fotografía original de los lotes.'])]
+    #[TestWith(['production_unit_id', 'No se permiten movimientos de lotes entre unidades productivas.'])]
+    public function test_total_redistribution_cannot_reverse_an_invalid_historical_snapshot(string $field, string $detail): void
+    {
+        $this->signIn();
+        $flock = $this->flock();
+        $destination = PoultryHouse::factory()->create(['production_unit_id' => $flock->production_unit_id]);
+        $result = $this->command('POST', "/flocks/{$flock->public_id}/redistributions", [
+            'version' => 1, 'quantity' => 100, 'destination_poultry_house_id' => $destination->id,
+        ])->assertCreated();
+        $movement = FlockMovement::query()->where('public_id', $result->json('data.movement.id'))->sole();
+        $before = $movement->before;
+        if ($field === 'production_unit_id') {
+            $before[$flock->public_id][$field] = ProductionUnit::factory()->create()->id;
+        } else {
+            unset($before[$flock->public_id][$field]);
+        }
+        $movement->forceFill(['before' => $before])->save();
+        $auditCount = DB::table('activity_log')->count();
+
+        $this->command('POST', "/redistributions/{$movement->public_id}/reversals", [
+            'version' => 2, 'reason' => 'Return the flock to its original house',
+        ])->assertConflict()->assertJsonPath('detail', $detail);
+
+        $this->assertDatabaseCount('flock_movements', 1);
+        $this->assertDatabaseCount('activity_log', $auditCount);
+        $this->assertDatabaseHas('flocks', [
+            'id' => $flock->id, 'poultry_house_id' => $destination->id, 'current_quantity' => 100, 'version' => 2,
+        ]);
+    }
+
     /** @return array<string, mixed> */
     private function payload(): array
     {

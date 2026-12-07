@@ -17,6 +17,19 @@ use RuntimeException;
 
 final class MortalityEndpointTest extends LotsTestCase
 {
+    public function test_flock_mortality_history_and_record_detail_return_the_requested_records(): void
+    {
+        $actor = $this->signIn(['can_view_mortality']);
+        $flock = $this->flock();
+        $record = MortalityRecord::factory()->for($flock)->create(['created_by' => $actor->id, 'quantity' => 3]);
+        MortalityRecord::factory()->for($this->flock())->create(['created_by' => $actor->id]);
+
+        $this->getJson("/api/v1/flocks/{$flock->public_id}/mortalities")->assertOk()
+            ->assertJsonPath('meta.total', 1)->assertJsonPath('data.0.id', $record->public_id);
+        $this->getJson("/api/v1/mortalities/{$record->public_id}")->assertOk()
+            ->assertJsonPath('data.flock_id', $flock->public_id)->assertJsonPath('data.quantity', 3);
+    }
+
     // Flujo: el total de bajas coincide con los registros vigentes del detalle por UP.
     public function test_summary_and_detail_share_historical_unit_and_date_filters(): void
     {

@@ -20,6 +20,36 @@ final class AuditEntryTest extends TestCase
 {
     use LazilyRefreshDatabase;
 
+    public function test_audit_filters_match_one_operation_and_exclude_other_units_and_dates(): void
+    {
+        $actor = User::factory()->create();
+        $actor->roles()->firstOrFail()->givePermissionTo(Permission::findOrCreate('can_view_audit', 'web'));
+        Sanctum::actingAs($actor, ['*']);
+        $other = User::factory()->create();
+        $unit = \App\Models\FarmStructure\ProductionUnit::factory()->create();
+        $operation = (string) Str::uuid();
+        $trace = (string) Str::uuid();
+        $record = [
+            'log_name' => 'inventory', 'description' => 'Target stock audit', 'event' => 'stock_moved',
+            'operation_id' => $operation, 'trace_id' => $trace, 'source' => 'api',
+            'causer_type' => User::class, 'causer_id' => $actor->id,
+            'subject_type' => User::class, 'subject_id' => $other->id, 'up_id' => $unit->id,
+        ];
+        $this->travelTo(now()->subDays(3));
+        AuditEntry::query()->create($record);
+        $this->travelBack();
+        AuditEntry::query()->create([...$record, 'up_id' => null]);
+        AuditEntry::query()->create($record);
+
+        $query = http_build_query([
+            'operation_id' => $operation, 'trace_id' => $trace, 'actor_type' => User::class,
+            'actor_id' => $actor->id, 'actor_kind' => 'person', 'subject_type' => User::class,
+            'subject_id' => $other->id, 'up_id' => $unit->id, 'from' => today()->toDateString(), 'to' => today()->toDateString(),
+        ]);
+        $this->getJson('/api/v1/audit/entries?'.$query)->assertOk()
+            ->assertJsonPath('meta.total', 1)->assertJsonPath('data.0.description', 'Target stock audit');
+    }
+
     // Flujo: registra un usuario y comprueba la auditoría con trazabilidad y datos protegidos.
     public function test_registration_records_an_append_only_audit_entry_with_trace_context(): void
     {
