@@ -48,6 +48,7 @@ final class DeliveriesDemoSeederTest extends TestCase
         $this->assertSame('300.000', $delivery->financial_snapshot['collected_amount']);
         $this->assertSame('300.000', $delivery->financial_snapshot['account_delta']);
         $this->assertNotNull($delivery->vehicleUsage->ended_at);
+        $this->assertRouteTimeline($delivery, 3);
         $this->assertSame(3, $delivery->accountMovements()->count());
 
         // Consulta el reparto de Libertad y verifica la distribución de sus clientes para el mapa.
@@ -59,19 +60,34 @@ final class DeliveriesDemoSeederTest extends TestCase
         $this->assertCount(12, $locatedStops->unique(fn (DeliveryStop $stop): string => $stop->latitude.','.$stop->longitude));
         $this->assertCount(10, $longRoute->stops->where('status', DeliveryStopStatus::Delivered));
         $this->assertSame(0, $longRoute->returned_quantity);
+        $this->assertRouteTimeline($longRoute, 1);
 
         // Consulta el reparto de Las Piedras y comprueba las paradas y el sobrante.
         $shortRoute = $deliveries->get('DEMO-2041');
         $this->assertSame(DeliveryStatus::Completed, $shortRoute->status);
         $this->assertCount(6, $shortRoute->stops);
         $this->assertSame(30, $shortRoute->returned_quantity);
+        $this->assertRouteTimeline($shortRoute, 2);
 
         // Verifica las dependencias de la demo y las credenciales del repartidor.
+        $defense = $deliveries->get('DEMO-2043');
+        $this->assertSame(DeliveryStatus::Completed, $defense->status);
+        $this->assertSame(90, $defense->loaded_quantity);
+        $this->assertSame(42, $defense->returned_quantity);
+        $this->assertRouteTimeline($defense, 1);
+        $this->assertSame('480.000', $defense->financial_snapshot['collected_amount']);
+        $stops = $defense->stops->sortBy('sequence')->values();
+        $this->assertSame([30, 18, 0], $stops->pluck('delivered_quantity')->all());
+        $this->assertSame(DeliveryStopStatus::NotDelivered, $stops[2]->status);
+        $this->assertStringContainsString('Entrega parcial: 18 de 30 huevos.', $stops[1]->notes);
+        $this->assertCount(3, $stops->whereNotNull('latitude')->whereNotNull('longitude'));
+        $this->assertSame(['09:15', '09:40', '10:05'], $stops->map(fn (DeliveryStop $stop): string => $stop->visited_at->setTimezone('America/Montevideo')->format('H:i'))->all());
+
         $admin = User::query()->where('email', config('auth.admin.email'))->firstOrFail();
         $this->assertTrue($admin->can('can_view_admin_dashboard'));
         $this->assertTrue(Role::query()->where('name', 'demo_poultry_house_operator')->exists());
         $this->assertDatabaseHas('users', ['name' => 'Ana Duarte (demo)', 'pin_enabled' => true]);
-        $this->assertDatabaseCount('customers', 27);
+        $this->assertDatabaseCount('customers', 30);
         $this->assertDatabaseHas('app_notifications', ['source_key' => 'local-inbox-welcome', 'recipient_id' => $admin->id]);
         $driver = $delivery->driver;
         $this->assertTrue($driver->hasRole('delivery'));
@@ -80,11 +96,27 @@ final class DeliveriesDemoSeederTest extends TestCase
 
         // Repite el seeder y comprueba que las operaciones no se duplican.
         $this->app->call([new DeliveriesDemoSeeder, 'run']);
-        $this->assertDatabaseCount('deliveries', 3);
-        $this->assertDatabaseCount('delivery_stops', 21);
-        $this->assertDatabaseCount('customers', 27);
+        $this->assertDatabaseCount('deliveries', 4);
+        $this->assertDatabaseCount('delivery_stops', 24);
+        $this->assertDatabaseCount('customers', 30);
         $this->assertSame(3, $delivery->accountMovements()->count());
         $this->assertDatabaseHas('activity_log', ['log_name' => 'deliveries', 'event' => 'delivery_closed', 'subject_id' => $delivery->id]);
+    }
+
+    private function assertRouteTimeline(Delivery $delivery, int $daysAgo): void
+    {
+        $timezone = 'America/Montevideo';
+        $date = now($timezone)->subDays($daysAgo)->toDateString();
+        $this->assertSame($date, $delivery->started_at->setTimezone($timezone)->toDateString());
+        $this->assertSame($date, $delivery->closed_at->setTimezone($timezone)->toDateString());
+
+        $previous = $delivery->started_at;
+        foreach ($delivery->stops->sortBy('sequence') as $stop) {
+            $this->assertSame($date, $stop->visited_at->setTimezone($timezone)->toDateString());
+            $this->assertGreaterThanOrEqual(10, $previous->diffInMinutes($stop->visited_at));
+            $previous = $stop->visited_at;
+        }
+        $this->assertGreaterThanOrEqual(10, $previous->diffInMinutes($delivery->closed_at));
     }
 
     // Comprueba que la carga normal en producción mantiene fuera los datos de demo.

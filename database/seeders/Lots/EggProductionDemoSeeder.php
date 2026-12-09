@@ -18,8 +18,11 @@ use App\Models\Lots\FlockOperation;
 use App\Models\ManagementPlans\PlanTemplate;
 use App\Models\SuppliersAndCatalogs\Supplier;
 use App\Models\User;
+use Carbon\CarbonImmutable;
 use Closure;
 use Illuminate\Database\Seeder;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 
 final class EggProductionDemoSeeder extends Seeder
 {
@@ -56,6 +59,69 @@ final class EggProductionDemoSeeder extends Seeder
         $this->onceEggStock($actor, 904, fn (string $key): array => $manual->execute($unit, ['quantity' => 100, 'reason' => 'Ingreso manual demo.', 'idempotency_key' => $key], $actor, source: 'seeder'));
         $this->onceEggStock($actor, 905, fn (string $key): array => $manual->execute($unit, ['quantity' => 20, 'type' => 'distribution_preparation', 'reason' => 'Preparación de reparto demo.', 'idempotency_key' => $key], $actor, -1, 'distribution_preparation', 'seeder'));
         $this->onceEggStock($actor, 906, fn (string $key): array => $manual->execute($unit, ['quantity' => 3, 'type' => 'loss', 'reason' => 'Rotura demo.', 'idempotency_key' => $key], $actor, -1, 'loss', 'seeder'));
+
+        $this->seedSantaClaraHistory($unit, $flock, $template, $actor, $createHouse, $flocks, $collections);
+    }
+
+    private function seedSantaClaraHistory(
+        ProductionUnit $unit,
+        Flock $reference,
+        PlanTemplate $template,
+        User $actor,
+        CreatePoultryHouseAction $createHouse,
+        CreateFlockAction $flocks,
+        RecordEggCollectionAction $collections,
+    ): void {
+        $timezone = config('lots.timezone');
+        // The existing demo flock fixes the reference date across reruns.
+        $anchor = CarbonImmutable::parse($reference->entry_date->toDateString(), $timezone)->startOfDay();
+        $originalTestNow = Carbon::getTestNow();
+
+        try {
+            DB::transaction(function () use ($unit, $reference, $template, $actor, $createHouse, $flocks, $collections, $anchor): void {
+                $house = PoultryHouse::query()->where('production_unit_id', $unit->id)
+                    ->where('normalized_name', 'galpón postura histórica demo')->first();
+                $house ??= $createHouse->execute($unit, [
+                    'name' => 'Galpón Postura Histórica Demo',
+                    'bird_capacity' => 240,
+                ], $actor);
+
+                $admission = $anchor->subWeeks(29);
+                Carbon::setTestNow($admission->setTime(12, 0));
+                $created = $this->onceFlock($actor, 1000, fn (string $key): FlockOperation => $flocks->execute([
+                    'code' => 'DEMO-EGG-SANTA-CLARA-HIST',
+                    'breed_id' => $reference->breed_id,
+                    'origin' => 'Historial de postura de Santa Clara (demo)',
+                    'plan_template_id' => $template->public_id,
+                    'plan_template_version' => 1,
+                    'poultry_house_id' => $house->id,
+                    'initial_quantity' => 240,
+                    'entry_date' => $admission->toDateString(),
+                    'idempotency_key' => $key,
+                ], $actor, 'seeder'));
+                $flock = Flock::query()->where('public_id', $created->result['flock']['public_id'])->firstOrFail();
+
+                // Offsets sum to zero: average 177 eggs/day, comparable to El Ombú.
+                $offsets = [
+                    -5, 8, -10, 3, 12, -7, 1, -3, 6, -12,
+                    9, -1, 5, -8, 4, 10, -4, -9, 7, -6,
+                    2, -11, 11, -2, 3, -9, 6, 9, -3, -6,
+                ];
+
+                foreach ($offsets as $index => $offset) {
+                    $occurredAt = $anchor->subDays(30 - $index)->setTime(13, 0);
+                    Carbon::setTestNow($occurredAt);
+                    $this->onceFlock($actor, 1001 + $index, fn (string $key): FlockOperation => $collections->execute($flock, [
+                        'quantity' => 177 + $offset,
+                        'occurred_at' => $occurredAt->toIso8601String(),
+                        'notes' => 'Recolección de demostración de Santa Clara.',
+                        'idempotency_key' => $key,
+                    ], $actor, 'seeder'));
+                }
+            });
+        } finally {
+            Carbon::setTestNow($originalTestNow);
+        }
     }
 
     /** @param Closure(string): FlockOperation $create */

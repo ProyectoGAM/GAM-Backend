@@ -24,19 +24,28 @@ final class FeedRecipeDemoSeederTest extends TestCase
 
         // Acción: ejecuta la entrada oficial de datos y conserva los resultados.
         $this->seed(DatabaseSeeder::class);
-        $recipe = FeedRecipe::query()->with('ingredients')->sole();
+        $recipes = FeedRecipe::query()->with('ingredients')->orderBy('id')->get();
+        $this->assertCount(3, $recipes);
+        $recipe = $recipes->firstWhere('idempotency_key', '01a133e2-061b-4a40-820a-93a472c6dc60');
+        $this->assertNotNull($recipe);
         $this->assertSame('Ración demo inicial', $recipe->name);
         $this->assertSame(13000, $recipe->yield_grams);
         $this->assertSame([5000, 7000], $recipe->ingredients->pluck('quantity_grams')->all());
         $balances = StockBalance::query()->orderBy('id')->get()->toArray();
-        $recipeBefore = $recipe->toArray();
-        $auditBefore = AuditEntry::query()->where('event', 'feed_recipe_created')->sole()->toArray();
+        $this->assertSame([12000, 15000], $recipes->slice(1)->pluck('yield_grams')->all());
+        $this->assertSame([[8000, 4000], [9000, 6000]], $recipes->slice(1)->map(
+            fn (FeedRecipe $entry): array => $entry->ingredients->pluck('quantity_grams')->all(),
+        )->values()->all());
+        $recipeBefore = $recipes->toArray();
+        $auditBefore = AuditEntry::query()->where('event', 'feed_recipe_created')->orderBy('id')->get()->toArray();
+
+        $this->assertCount(3, $auditBefore);
 
         // Acción: repite la carga de recetas sin elaborar ni sobrescribir datos.
         $this->seed(FeedRecipeDemoSeeder::class);
-        $this->assertSame($recipeBefore, FeedRecipe::query()->with('ingredients')->sole()->toArray());
+        $this->assertSame($recipeBefore, FeedRecipe::query()->with('ingredients')->orderBy('id')->get()->toArray());
         $this->assertSame($balances, StockBalance::query()->orderBy('id')->get()->toArray());
-        $this->assertSame($auditBefore, AuditEntry::query()->where('event', 'feed_recipe_created')->sole()->toArray());
+        $this->assertSame($auditBefore, AuditEntry::query()->where('event', 'feed_recipe_created')->orderBy('id')->get()->toArray());
     }
 
     // Flujo: omite datos ficticios fuera de los ambientes autorizados.
