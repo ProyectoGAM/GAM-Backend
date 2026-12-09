@@ -14,12 +14,13 @@ use App\Models\Deliveries\Delivery;
 use App\Models\FarmStructure\ProductionUnit;
 use App\Models\User;
 use Illuminate\Database\Seeder;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 
 /**
  * @phpstan-type DemoCustomer array{name: string, address?: string, latitude?: string, longitude?: string}
  * @phpstan-type DemoPayment array{amount: string, payment_method?: string}
- * @phpstan-type DemoVisit array{customer: DemoCustomer, payment: DemoPayment|null}
+ * @phpstan-type DemoVisit array{customer: DemoCustomer, payment: DemoPayment|null, delivered?: int, note?: string, minutes?: int}
  */
 final class DeliveriesDemoSeeder extends Seeder
 {
@@ -28,6 +29,8 @@ final class DeliveriesDemoSeeder extends Seeder
     private const string SHORT_ROUTE_START_KEY = '28e1241b-882d-4136-a1f3-7af848355001';
 
     private const string LONG_ROUTE_START_KEY = '28e1241b-882d-4136-a1f3-7af848356001';
+
+    public const string DEFENSE_ROUTE_START_KEY = '28e1241b-882d-4136-a1f3-7af848357001';
 
     private const array CASH = ['amount' => '300.000', 'payment_method' => 'cash'];
 
@@ -75,6 +78,7 @@ final class DeliveriesDemoSeeder extends Seeder
             $driver = User::query()->where('email', config('auth.demo_delivery.email'))->lockForUpdate()->firstOrFail();
             $admin = User::query()->where('email', config('auth.admin.email'))->firstOrFail();
 
+            $seedDay = now('America/Montevideo')->startOfDay();
             foreach ($this->routes() as $startKey => $route) {
                 if (Delivery::query()->where('start_idempotency_key', $startKey)->exists()) {
                     continue;
@@ -91,27 +95,37 @@ final class DeliveriesDemoSeeder extends Seeder
                     'notes' => 'Vehículo del reparto de demostración.',
                 ], $admin);
 
+                $timeline = $seedDay->copy()->subDays($route['days_ago'])->setTime($route['start_hour'], 0);
+
                 $stock->execute(
                     unit: $unit,
                     type: 'manual_receipt',
                     quantity: $route['loaded'],
                     operationId: $this->operationKey($startKey, 2),
                     actor: $admin,
+                    occurredAt: $timeline->copy()->subMinutes(5)->toIso8601String(),
                     reason: 'Existencias para el reparto de demostración.',
                     source: 'seeder',
                 );
 
-                $delivery = $start->execute($driver, [
+                $startDelivery = fn () => $start->execute($driver, [
                     'vehicle_id' => $vehicle->public_id,
                     'production_unit_id' => $unit->id,
                     'items' => [['unit' => 'huevo', 'amount' => (string) $route['loaded'], 'eggs_per_unit' => 1]],
                 ], $startKey);
+                $delivery = Carbon::withTestNow($timeline, $startDelivery);
 
                 $returned = $route['loaded'];
+                $visitMinute = 0;
                 foreach ($route['visits'] as $index => $visit) {
                     $customer = $this->resolveCustomer($saveCustomer, $admin, $unit, $visit['customer'], $this->operationKey($startKey, 100 + $index));
                     $key = $this->operationKey($startKey, 3 + $index);
                     $details = ['client_reference' => $customer->public_id];
+                    $visitMinute = $visit['minutes'] ?? (12 + $index * 17 + ($index % 3) * 3);
+                    $details['occurred_at'] = $timeline->copy()->addMinutes($visitMinute)->toIso8601String();
+                    if (isset($visit['note'])) {
+                        $details['notes'] = $visit['note'];
+                    }
 
                     if ($visit['payment'] === null) {
                         $details['status'] = DeliveryStopStatus::NotDelivered->value;
@@ -120,40 +134,55 @@ final class DeliveriesDemoSeeder extends Seeder
                         $details['status'] = DeliveryStopStatus::Delivered->value;
                         $details['accounting_version'] = 2;
                         $details['client_event_id'] = $key;
-                        $details['items'] = [['unit' => 'huevo', 'amount' => '30', 'eggs_per_unit' => 1, 'unit_price' => 10]];
+                        $delivered = $visit['delivered'] ?? 30;
+                        $details['items'] = [['unit' => 'huevo', 'amount' => (string) $delivered, 'eggs_per_unit' => 1, 'unit_price' => 10]];
                         $details['payment'] = $visit['payment'];
-                        $returned -= 30;
+                        $returned -= $delivered;
                     }
 
                     $recordStop->execute($delivery, $driver, $details, $key);
                 }
 
-                $close->execute($delivery, $driver, [
+                $closeDelivery = fn () => $close->execute($delivery, $driver, [
                     'returned_items' => $returned === 0 ? [] : [['unit' => 'huevo', 'amount' => (string) $returned, 'eggs_per_unit' => 1]],
                     'return_production_unit_id' => $returned === 0 ? null : $unit->id,
                     'notes' => 'Cierre del reparto de demostración en '.$unit->name.'.',
                 ], $this->operationKey($startKey, $route['close_sequence']));
+                Carbon::withTestNow($timeline->copy()->addMinutes($visitMinute + 25), $closeDelivery);
             }
         }, 3);
     }
 
-    /** @return array<string, array{plate: string, unit: string, locality: string, loaded: int, visits: list<DemoVisit>, close_sequence: int}> */
+    /** @return array<string, array{plate: string, unit: string, locality: string, loaded: int, visits: list<DemoVisit>, close_sequence: int, days_ago: int, start_hour: int}> */
     private function routes(): array
     {
         return [
             self::START_KEY => [
-                'plate' => 'DEMO-2040', 'unit' => 'granja el ombú', 'locality' => 'las piedras', 'loaded' => 120,
+                'plate' => 'DEMO-2040', 'unit' => 'granja el ombú', 'locality' => 'las piedras', 'loaded' => 120, 'days_ago' => 3, 'start_hour' => 8,
                 'visits' => $this->existingVisits([self::CASH, self::CREDIT, null]),
                 'close_sequence' => 6,
             ],
             self::SHORT_ROUTE_START_KEY => [
-                'plate' => 'DEMO-2041', 'unit' => 'granja el ombú', 'locality' => 'las piedras', 'loaded' => 180,
+                'plate' => 'DEMO-2041', 'unit' => 'granja el ombú', 'locality' => 'las piedras', 'loaded' => 180, 'days_ago' => 2, 'start_hour' => 10,
                 'visits' => $this->existingVisits([self::TRANSFER, self::CASH, self::CREDIT, self::TRANSFER, null, self::CASH]),
                 'close_sequence' => 90,
             ],
             self::LONG_ROUTE_START_KEY => [
-                'plate' => 'DEMO-2042', 'unit' => 'granja santa clara', 'locality' => 'libertad', 'loaded' => 300,
+                'plate' => 'DEMO-2042', 'unit' => 'granja santa clara', 'locality' => 'libertad', 'loaded' => 300, 'days_ago' => 1, 'start_hour' => 14,
                 'visits' => self::LONG_ROUTE_VISITS,
+                'close_sequence' => 90,
+            ],
+            self::DEFENSE_ROUTE_START_KEY => [
+                'plate' => 'DEMO-2043', 'unit' => 'granja santa clara', 'locality' => 'libertad', 'loaded' => 90, 'days_ago' => 1, 'start_hour' => 9,
+                'visits' => [
+                    ['customer' => ['name' => 'Almacén Demo La Esquina', 'latitude' => '-34.6358', 'longitude' => '-56.6208'],
+                        'payment' => self::CASH, 'minutes' => 15, 'note' => 'Entrega completa: 30 de 30 huevos.'],
+                    ['customer' => ['name' => 'Provisión Demo El Trebol', 'latitude' => '-34.6410', 'longitude' => '-56.6181'],
+                        'payment' => ['amount' => '180.000', 'payment_method' => 'transfer'], 'delivered' => 18, 'minutes' => 40,
+                        'note' => 'Entrega parcial: 18 de 30 huevos. El cliente pidió dejar 12 para el próximo reparto.'],
+                    ['customer' => ['name' => 'Autoservicio Demo La Estación', 'latitude' => '-34.6441', 'longitude' => '-56.6125'],
+                        'payment' => null, 'minutes' => 65, 'note' => 'No se entregaron los 30 huevos previstos.'],
+                ],
                 'close_sequence' => 90,
             ],
         ];

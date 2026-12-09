@@ -27,5 +27,21 @@ final class FeedRecipeDemoSeeder extends Seeder
             ],
             'idempotency_key' => '01a133e2-061b-4a40-820a-93a472c6dc60',
         ], $actor, 'seeder');
+
+        foreach ([
+            ['name' => 'Ración demo recría', 'corn_grams' => 8000, 'soy_grams' => 4000, 'key' => '6e5dffcd-5f35-49db-a431-c71c59d9230c'],
+            ['name' => 'Ración demo postura', 'corn_grams' => 9000, 'soy_grams' => 6000, 'key' => '25e2ed88-56cf-4d6f-a9a7-79a3b8f56b04'],
+        ] as $definition) {
+            $createRecipe->execute([
+                'name' => $definition['name'],
+                'notes' => 'Receta ficticia para la defensa. No es una formulación de uso productivo.',
+                'yield_grams' => $definition['corn_grams'] + $definition['soy_grams'],
+                'ingredients' => [
+                    ['product_id' => (int) $corn->getKey(), 'quantity_grams' => $definition['corn_grams']],
+                    ['product_id' => (int) $soy->getKey(), 'quantity_grams' => $definition['soy_grams']],
+                ],
+                'idempotency_key' => $definition['key'],
+            ], $actor, 'seeder');
+        }
     }
 }
