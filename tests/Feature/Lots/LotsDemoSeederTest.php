@@ -52,7 +52,7 @@ final class LotsDemoSeederTest extends LotsTestCase
             ->setTimezone(config('lots.timezone'))->toDateString())->unique());
         $this->assertSame([], DB::table('flocks')->select('poultry_house_id')->whereIn('status', ['active', 'quarantined'])->groupBy('poultry_house_id')->havingRaw('COUNT(*) > 1')->pluck('poultry_house_id')->all());
         // Verificación: la demo conserva las operaciones actuales sin recrear suministros retirados.
-        $this->assertSame(423, FlockOperation::query()
+        $this->assertSame(429, FlockOperation::query()
             ->where('idempotency_key', 'not like', '6eca0000-0000-4000-8000-%')
             ->where('idempotency_key', 'not like', 'defe0000-0000-4000-8000-%')->count());
         $this->assertSame(0, FlockOperation::query()->where('command', 'management-plans.feed.record')->count());
