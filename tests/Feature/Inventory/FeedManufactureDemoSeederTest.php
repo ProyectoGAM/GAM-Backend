@@ -31,7 +31,7 @@ final class FeedManufactureDemoSeederTest extends TestCase
         $this->assertNotNull($original->cancellation);
         $this->assertSame(13000, $original->quantity_grams);
         $this->assertDatabaseHas('feed_stock_operations', ['kind' => 'feed_adjustment', 'balance_after' => '26000.000000']);
-        $this->assertDatabaseCount('feed_stock_operations', 7);
+        $this->assertDatabaseCount('feed_stock_operations', 9);
         $defenseBalances = FeedBalance::query()
             ->whereHas('recipe', fn ($query) => $query->whereIn('idempotency_key', [
                 '6e5dffcd-5f35-49db-a431-c71c59d9230c', '25e2ed88-56cf-4d6f-a9a7-79a3b8f56b04',
@@ -42,7 +42,7 @@ final class FeedManufactureDemoSeederTest extends TestCase
             'granja santa clara' => [180000, 300000],
         ], $defenseBalances->groupBy('productionUnit.normalized_name')->sortKeys()
             ->map(fn ($rows): array => $rows->pluck('quantity_grams')->map(fn ($grams): int => (int) $grams)->all())->all());
-        $this->assertSame(7, AuditEntry::query()->whereIn('event', ['feed_manufacture_recorded', 'feed_cancellation_recorded', 'feed_feed_adjustment_recorded'])->count());
+        $this->assertSame(9, AuditEntry::query()->whereIn('event', ['feed_manufacture_recorded', 'feed_cancellation_recorded', 'feed_feed_adjustment_recorded'])->count());
         $operations = FeedStockOperation::query()->orderBy('id')->get()->toArray();
         $balances = StockBalance::query()->orderBy('id')->get()->toArray();
         $feed = FeedBalance::query()->orderBy('id')->get()->toArray();

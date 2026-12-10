@@ -89,6 +89,7 @@ final class DeliveriesDemoSeederTest extends TestCase
         $this->assertDatabaseHas('users', ['name' => 'Ana Duarte (demo)', 'pin_enabled' => true]);
         $this->assertDatabaseCount('customers', 30);
         $this->assertDatabaseHas('app_notifications', ['source_key' => 'local-inbox-welcome', 'recipient_id' => $admin->id]);
+        $this->assertDatabaseMissing('app_notifications', ['type' => 'delivery_egg_surplus']);
         $driver = $delivery->driver;
         $this->assertTrue($driver->hasRole('delivery'));
         $this->assertFalse(Hash::check('ChangeMe123!', $driver->password));

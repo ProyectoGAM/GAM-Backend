@@ -48,10 +48,10 @@ final class VehiclesDemoSeeder extends Seeder
         $this->seedReading($van, $vanUsage, $admin, 'local-demo-vehicle-reading-van-end', '48340.0', $vanUsage->ended_at, 'usage_end', 'Lectura de cierre demo.');
         $this->seedReading($van, null, $admin, 'local-demo-vehicle-reading-van-current', '48500.0', now()->subHours(2), 'manual', 'Lectura manual demo.');
         $oilPlan = $this->seedPlan($van, 'Cambio de aceite', [
-            'interval_days' => 90, 'interval_km' => '5000.0',
-            'last_completed_at' => now()->subDays(70)->toDateString(), 'last_odometer_km' => '43700.0',
-            'next_due_at' => now()->addDays(20)->toDateString(),
-            'next_due_odometer_km' => '48700.0', 'next_due_odometer_epoch' => 0,
+            'interval_days' => 90, 'interval_km' => '6000.0',
+            'last_completed_at' => now()->subDays(45)->toDateString(), 'last_odometer_km' => '43700.0',
+            'next_due_at' => now()->addDays(45)->toDateString(),
+            'next_due_odometer_km' => '49700.0', 'next_due_odometer_epoch' => 0,
         ]);
         $this->seedFuel($van, $vanUsage, $driver, 'local-demo-vehicle-fuel-van-001', '40.000', '2850.000', 'Nafta', now()->subDays(4), 'Estación de la ruta', '48250.0');
         $this->seedCompletedMaintenance($van, $admin, $oilPlan);
@@ -59,9 +59,9 @@ final class VehiclesDemoSeeder extends Seeder
         $this->seedReading($utility, null, $admin, 'local-demo-vehicle-reading-utility-current', '94320.0', now()->subDays(1), 'manual', 'Lectura manual demo.');
         $this->seedPlan($utility, 'Revisión de frenos', [
             'interval_days' => 180, 'interval_km' => '10000.0',
-            'last_completed_at' => now()->subDays(220)->toDateString(), 'last_odometer_km' => '84000.0',
-            'next_due_at' => now()->subDays(40)->toDateString(),
-            'next_due_odometer_km' => '94000.0', 'next_due_odometer_epoch' => 0,
+            'last_completed_at' => now()->subDays(40)->toDateString(), 'last_odometer_km' => '93000.0',
+            'next_due_at' => now()->addDays(140)->toDateString(),
+            'next_due_odometer_km' => '103000.0', 'next_due_odometer_epoch' => 0,
         ]);
         $this->seedFuel($utility, null, $admin, 'local-demo-vehicle-fuel-utility-001', '32.500', '2460.000', 'Nafta', now()->subDays(25), 'Estación local', '93800.0');
 
@@ -211,8 +211,8 @@ final class VehiclesDemoSeeder extends Seeder
             'vehicle_id' => $vehicle->getKey(), 'created_by' => $admin->getKey(), 'completed_by' => $admin->getKey(),
             'type' => 'preventive', 'status' => 'completed', 'immobilizes_vehicle' => false,
             'workshop' => 'Taller San José', 'description' => 'Cambio de aceite y filtro',
-            'notes' => 'Intervención ficticia completada.', 'planned_at' => now()->subDays(70),
-            'started_at' => now()->subDays(70), 'completed_at' => now()->subDays(70)->addHours(2),
+            'notes' => 'Intervención ficticia completada.', 'planned_at' => now()->subDays(45),
+            'started_at' => now()->subDays(45), 'completed_at' => now()->subDays(45)->addHours(2),
             'odometer_km' => '43700.0', 'cost_amount' => '3850.000',
             'cost_currency' => 'UYU', 'request_hash' => hash('sha256', $key),
             'cancellation_reason' => null, 'version' => 3,

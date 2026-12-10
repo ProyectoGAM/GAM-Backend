@@ -143,11 +143,12 @@ final class DeliveriesDemoSeeder extends Seeder
                     $recordStop->execute($delivery, $driver, $details, $key);
                 }
 
+                // Keep historical stock returns without notifying users about old events.
                 $closeDelivery = fn () => $close->execute($delivery, $driver, [
                     'returned_items' => $returned === 0 ? [] : [['unit' => 'huevo', 'amount' => (string) $returned, 'eggs_per_unit' => 1]],
                     'return_production_unit_id' => $returned === 0 ? null : $unit->id,
                     'notes' => 'Cierre del reparto de demostración en '.$unit->name.'.',
-                ], $this->operationKey($startKey, $route['close_sequence']));
+                ], $this->operationKey($startKey, $route['close_sequence']), publishSurplusNotice: false);
                 Carbon::withTestNow($timeline->copy()->addMinutes($visitMinute + 25), $closeDelivery);
             }
         }, 3);
