@@ -46,10 +46,14 @@ final class EggHistoryDemoSeederTest extends TestCase
         $this->assertSame(8, MortalityRecord::query()->where('flock_id', $flock->id)->count());
         $this->assertSame(11, (int) MortalityRecord::query()->where('flock_id', $flock->id)->sum('quantity'));
         $collections = EggCollection::query()->where('flock_id', $flock->id)->orderBy('occurred_at')->get();
-        $this->assertCount(168, $collections);
-        $this->assertSame(9291, $collections->sum('quantity'));
+        $this->assertCount(169, $collections);
+        $historicalCollections = $collections->take(168);
+        $this->assertCount(168, $historicalCollections);
+        $this->assertSame(9291, $historicalCollections->sum('quantity'));
+        $this->assertSame('2026-10-13', $collections->last()->occurred_at->setTimezone(config('lots.timezone'))->toDateString());
+        $this->assertSame(87, $collections->last()->quantity);
         $this->assertSame('2026-08-18', $collections->first()->occurred_at->setTimezone(config('lots.timezone'))->toDateString());
-        $this->assertSame('2026-10-12', $collections->last()->occurred_at->setTimezone(config('lots.timezone'))->toDateString());
+        $this->assertSame('2026-10-12', $historicalCollections->last()->occurred_at->setTimezone(config('lots.timezone'))->toDateString());
         $this->assertSame(8, DailyWeighing::query()->where('flock_id', $flock->id)->count());
         $entries = DailyWeighingEntry::query()->whereHas('dailyWeighing', fn ($query) => $query->where('flock_id', $flock->id))->get();
         $this->assertCount(96, $entries);
@@ -58,15 +62,15 @@ final class EggHistoryDemoSeederTest extends TestCase
 
         // Consulta: cada recolección tiene su ingreso físico y su auditoría en la misma operación.
         $transactions = EggStockTransaction::query()->where('reference_type', 'egg_collection')->whereIn('reference_id', $collections->pluck('public_id'))->get();
-        $this->assertCount(168, $transactions);
-        $this->assertSame(9291, $transactions->sum('quantity'));
+        $this->assertCount(169, $transactions);
+        $this->assertSame(9291 + 87, $transactions->sum('quantity'));
         $movementOperationIds = InventoryMovement::query()->where('reference_type', 'egg_stock_transaction')->whereIn('reference_id', $transactions->pluck('public_id'))->pluck('operation_id');
         $this->assertSame($collections->pluck('operation_id')->sort()->values()->all(), $movementOperationIds->sort()->values()->all());
         $account = EggStockAccount::query()->where('production_unit_id', $flock->production_unit_id)->firstOrFail();
         $balance = StockBalance::query()->where('product_id', $account->product_id)->where('stock_location_id', $account->stock_location_id)->firstOrFail();
         // La carga general suma al saldo de Lotes las devoluciones de los dos repartos de El Ombú.
-        $this->assertSame(9279 + 60 + 30, (int) $balance->on_hand_quantity);
-        $this->assertSame(168, DB::table('activity_log')->where('event', 'eggs_collected')->whereIn('subject_id', $collections->pluck('id'))->count());
+        $this->assertSame(9279 + 60 + 30 + 188, (int) $balance->on_hand_quantity);
+        $this->assertSame(169, DB::table('activity_log')->where('event', 'eggs_collected')->whereIn('subject_id', $collections->pluck('id'))->count());
         $this->assertSame(96, DB::table('activity_log')->where('event', 'daily_weighing_entry_added')->whereIn('subject_id', DailyWeighing::query()->where('flock_id', $flock->id)->pluck('id'))->count());
         $auditCount = DB::table('activity_log')->count();
         $this->assertGreaterThan($previousAuditCount, $auditCount);

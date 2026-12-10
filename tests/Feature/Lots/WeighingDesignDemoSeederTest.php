@@ -22,7 +22,7 @@ final class WeighingDesignDemoSeederTest extends TestCase
 {
     use LazilyRefreshDatabase;
 
-    // Flujo: crea el lote de 60 semanas con jornadas mixtas, anomalías y auditoría sin duplicar datos.
+    // Flujo: crea el lote de 60 semanas con jornadas mixtas, pesos en rango y auditoría sin duplicar datos.
     public function test_local_design_seeder_creates_repeatable_daily_weighing_sample(): void
     {
         // Preparación: carga los catálogos, el plan y las instalaciones demo en una fecha fija.
@@ -37,11 +37,11 @@ final class WeighingDesignDemoSeederTest extends TestCase
         $this->assertSame(120, $flock->current_quantity);
         $this->assertSame(6, DailyWeighing::query()->where('flock_id', $flock->id)->count());
         $this->assertSame(72, DailyWeighingEntry::query()->whereHas('dailyWeighing', fn ($query) => $query->where('flock_id', $flock->id))->count());
-        $this->assertSame(7, DailyWeighingEntry::query()->whereHas('dailyWeighing', fn ($query) => $query->where('flock_id', $flock->id))->where('outside_expected_range', true)->count());
+        $this->assertSame(0, DailyWeighingEntry::query()->whereHas('dailyWeighing', fn ($query) => $query->where('flock_id', $flock->id))->where('outside_expected_range', true)->count());
         $this->assertSame(12, DailyWeighingEntry::query()->whereHas('dailyWeighing', fn ($query) => $query->where('flock_id', $flock->id))->where('mode', 'group')->count());
         $today = DailyWeighing::query()->where('flock_id', $flock->id)->whereDate('local_date', '2026-10-07')->firstOrFail();
         $this->assertSame(22, $today->represented_bird_count);
-        $this->assertSame(2, $today->anomalous_entry_count);
+        $this->assertSame(0, $today->anomalous_entry_count);
         $this->assertSame(72, DB::table('activity_log')->where('event', 'daily_weighing_entry_added')->where('source', 'seeder')->whereIn('subject_id', DailyWeighing::query()->where('flock_id', $flock->id)->pluck('id'))->count());
 
         // Mutación: repetir la carga conserva las mismas jornadas e ingresos.

@@ -53,9 +53,9 @@ final class EggProductionDemoSeeder extends Seeder
         ], $actor, 'seeder'));
         $flock = Flock::query()->where('public_id', $created->result['flock']['public_id'])->firstOrFail();
 
-        $first = $this->onceFlock($actor, 902, fn (string $key): FlockOperation => $collections->execute($flock, ['quantity' => 4000, 'occurred_at' => now(config('lots.timezone'))->toIso8601String(), 'idempotency_key' => $key], $actor, 'seeder'));
+        $first = $this->onceFlock($actor, 902, fn (string $key): FlockOperation => $collections->execute($flock, ['quantity' => 500, 'occurred_at' => now(config('lots.timezone'))->toIso8601String(), 'idempotency_key' => $key], $actor, 'seeder'));
         $collection = EggCollection::query()->where('public_id', $first->result['collection']['public_id'])->firstOrFail();
-        $this->onceFlock($actor, 903, fn (string $key): FlockOperation => $corrections->execute($collection, ['version' => $collection->version, 'quantity' => 400, 'correction_reason' => 'Corrección de digitación demo.', 'idempotency_key' => $key], $actor, source: 'seeder'));
+        $this->onceFlock($actor, 903, fn (string $key): FlockOperation => $corrections->execute($collection, ['version' => $collection->version, 'quantity' => 50, 'correction_reason' => 'Corrección de digitación demo.', 'idempotency_key' => $key], $actor, source: 'seeder'));
         $this->onceEggStock($actor, 904, fn (string $key): array => $manual->execute($unit, ['quantity' => 100, 'reason' => 'Ingreso manual demo.', 'idempotency_key' => $key], $actor, source: 'seeder'));
         $this->onceEggStock($actor, 905, fn (string $key): array => $manual->execute($unit, ['quantity' => 20, 'type' => 'distribution_preparation', 'reason' => 'Preparación de reparto demo.', 'idempotency_key' => $key], $actor, -1, 'distribution_preparation', 'seeder'));
         $this->onceEggStock($actor, 906, fn (string $key): array => $manual->execute($unit, ['quantity' => 3, 'type' => 'loss', 'reason' => 'Rotura demo.', 'idempotency_key' => $key], $actor, -1, 'loss', 'seeder'));

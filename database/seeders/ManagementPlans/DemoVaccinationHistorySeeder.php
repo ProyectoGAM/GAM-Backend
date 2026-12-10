@@ -27,8 +27,6 @@ final class DemoVaccinationHistorySeeder extends Seeder
         'DEMO-EGG-PROD', 'DEMO-EGG-SANTA-CLARA-HIST',
     ];
 
-    private const LEAVE_PENDING = ['LOT-EGG-TEST', 'DEMO-EGG-SANTA-CLARA-HIST'];
-
     public function run(
         ScheduledPlanActivities $activities,
         RecordVaccinationApplicationAction $record,
@@ -54,10 +52,6 @@ final class DemoVaccinationHistorySeeder extends Seeder
                     }
 
                     $activity = FlockPlanActivity::query()->where('public_id', $item['entity_id'])->firstOrFail();
-                    if (in_array($flock->code, self::LEAVE_PENDING, true) && $activity->start_week === 16) {
-                        continue;
-                    }
-
                     $vaccine = $activity->catalog_id !== null
                         ? Vaccine::query()->findOrFail($activity->catalog_id)
                         : ($demoVaccine ??= $this->demoVaccine($createVaccine, $actor));

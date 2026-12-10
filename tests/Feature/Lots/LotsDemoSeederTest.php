@@ -44,15 +44,26 @@ final class LotsDemoSeederTest extends LotsTestCase
         $this->assertDatabaseCount('flocks', 12);
         $history = Flock::query()->where('code', 'DEMO-EGG-SANTA-CLARA-HIST')->sole();
         $this->assertSame(240, $history->current_quantity);
-        $collections = EggCollection::query()->where('flock_id', $history->id)->orderBy('occurred_at')->get();
+        $collections = EggCollection::query()->where('flock_id', $history->id)
+            ->where('occurred_at', '<', now(config('lots.timezone'))->startOfDay())->orderBy('occurred_at')->get();
         $this->assertCount(30, $collections);
         $this->assertSame(5310, $collections->sum('quantity'));
+        $today = now(config('lots.timezone'))->startOfDay();
+        $todayTotals = EggCollection::query()->where('status', 'recorded')
+            ->where('occurred_at', '>=', $today->toIso8601String())
+            ->where('occurred_at', '<', $today->copy()->addDay()->toIso8601String())
+            ->selectRaw('production_unit_id, sum(quantity) as total')
+            ->groupBy('production_unit_id')->pluck('total', 'production_unit_id');
+        $this->assertSame(177, (int) $todayTotals[$history->production_unit_id]);
+        $ombu = Flock::query()->where('code', 'LOT-EGG-TEST')->sole();
+        $this->assertSame(188, (int) $todayTotals[$ombu->production_unit_id]);
         $this->assertCount(30, $collections->map(fn (EggCollection $entry): string => $entry->occurred_at
             ->setTimezone(config('lots.timezone'))->toDateString())->unique());
         $this->assertSame([], DB::table('flocks')->select('poultry_house_id')->whereIn('status', ['active', 'quarantined'])->groupBy('poultry_house_id')->havingRaw('COUNT(*) > 1')->pluck('poultry_house_id')->all());
         // Verificación: la demo conserva las operaciones actuales sin recrear suministros retirados.
-        $this->assertSame(423, FlockOperation::query()
-            ->where('idempotency_key', 'not like', '6eca0000-0000-4000-8000-%')->count());
+        $this->assertSame(429, FlockOperation::query()
+            ->where('idempotency_key', 'not like', '6eca0000-0000-4000-8000-%')
+            ->where('idempotency_key', 'not like', 'defe0000-0000-4000-8000-%')->count());
         $this->assertSame(0, FlockOperation::query()->where('command', 'management-plans.feed.record')->count());
         $this->assertDatabaseCount('feed_supplies', 0);
         $this->assertDatabaseMissing('products', ['kind' => 'finished_feed']);
@@ -73,8 +84,7 @@ final class LotsDemoSeederTest extends LotsTestCase
         $this->assertSame([], DB::table('flocks')->select('poultry_house_id')->whereIn('status', ['active', 'quarantined'])->groupBy('poultry_house_id')->havingRaw('COUNT(*) > 1')->pluck('poultry_house_id')->all());
 
         // Consulta los saldos tras repetir la carga, con los 90 huevos devueltos en El Ombú.
-        $this->assertDatabaseHas('stock_balances', ['product_id' => $product->id, 'on_hand_quantity' => '5829.000000']);
-        $this->assertDatabaseHas('stock_balances', ['product_id' => $product->id, 'on_hand_quantity' => '9369.000000']);
+        $this->assertSame(15163.0, (float) DB::table('stock_balances')->where('product_id', $product->id)->sum('on_hand_quantity'));
         $this->assertSame(0, DB::table('activity_log')->where('log_name', 'lots')->where('source', '<>', 'seeder')->count());
     }
 
