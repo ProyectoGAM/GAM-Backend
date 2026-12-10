@@ -48,6 +48,15 @@ final class LotsDemoSeederTest extends LotsTestCase
             ->where('occurred_at', '<', now(config('lots.timezone'))->startOfDay())->orderBy('occurred_at')->get();
         $this->assertCount(30, $collections);
         $this->assertSame(5310, $collections->sum('quantity'));
+        $today = now(config('lots.timezone'))->startOfDay();
+        $todayTotals = EggCollection::query()->where('status', 'recorded')
+            ->where('occurred_at', '>=', $today->toIso8601String())
+            ->where('occurred_at', '<', $today->copy()->addDay()->toIso8601String())
+            ->selectRaw('production_unit_id, sum(quantity) as total')
+            ->groupBy('production_unit_id')->pluck('total', 'production_unit_id');
+        $this->assertSame(177, (int) $todayTotals[$history->production_unit_id]);
+        $ombu = Flock::query()->where('code', 'LOT-EGG-TEST')->sole();
+        $this->assertSame(188, (int) $todayTotals[$ombu->production_unit_id]);
         $this->assertCount(30, $collections->map(fn (EggCollection $entry): string => $entry->occurred_at
             ->setTimezone(config('lots.timezone'))->toDateString())->unique());
         $this->assertSame([], DB::table('flocks')->select('poultry_house_id')->whereIn('status', ['active', 'quarantined'])->groupBy('poultry_house_id')->havingRaw('COUNT(*) > 1')->pluck('poultry_house_id')->all());
@@ -75,7 +84,7 @@ final class LotsDemoSeederTest extends LotsTestCase
         $this->assertSame([], DB::table('flocks')->select('poultry_house_id')->whereIn('status', ['active', 'quarantined'])->groupBy('poultry_house_id')->havingRaw('COUNT(*) > 1')->pluck('poultry_house_id')->all());
 
         // Consulta los saldos tras repetir la carga, con los 90 huevos devueltos en El Ombú.
-        $this->assertSame(15744.0, (float) DB::table('stock_balances')->where('product_id', $product->id)->sum('on_hand_quantity'));
+        $this->assertSame(15163.0, (float) DB::table('stock_balances')->where('product_id', $product->id)->sum('on_hand_quantity'));
         $this->assertSame(0, DB::table('activity_log')->where('log_name', 'lots')->where('source', '<>', 'seeder')->count());
     }
 

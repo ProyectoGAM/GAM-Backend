@@ -20,15 +20,16 @@ use Illuminate\Support\Facades\DB;
 
 final class DefenseFlockReadinessDemoSeeder extends Seeder
 {
+    // Match the previous week's daily totals: El Ombu 188; Santa Clara 177 including the correction example.
     // The two feeding demo lots intentionally retain their missing-collection alerts.
     private const COLLECTIONS = [
-        'DEMO-LOT-A' => 45,
-        'DEMO-LOT-B' => 32,
-        'DEMO-LOT-D' => 12,
-        'DEMO-LOT-E' => 25,
-        'LOT-EGG-TEST' => 170,
-        'LOT-PESAJE-TEST' => 85,
-        'DEMO-EGG-SANTA-CLARA-HIST' => 177,
+        'DEMO-LOT-A' => 23,
+        'DEMO-LOT-B' => 16,
+        'DEMO-LOT-D' => 6,
+        'DEMO-LOT-E' => 13,
+        'LOT-EGG-TEST' => 87,
+        'LOT-PESAJE-TEST' => 43,
+        'DEMO-EGG-SANTA-CLARA-HIST' => 127,
     ];
 
     public function run(RecordEggCollectionAction $collect, RecordManualPracticeAction $practice, ScheduledPlanActivities $activities, Clock $clock): void

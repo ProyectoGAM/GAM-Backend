@@ -101,7 +101,7 @@ final class VehiclesDemoSeeder extends Seeder
         $driver->syncRoles([Role::findByName('delivery', 'web')]);
         if ($driver->operation_pin_hash === null) {
             $pin = config('auth.demo_delivery.pin');
-            $pin = filled($pin) ? (string) $pin : (app()->environment('production') ? sprintf('%04d', random_int(0, 9999)) : '2468');
+            $pin = filled($pin) ? (string) $pin : (app()->environment('production') ? sprintf('%04d', random_int(0, 9999)) : '1234');
             app(SetUserPinAction::class)->execute($admin, $driver, $pin);
         }
 
