@@ -7,6 +7,7 @@ use App\Models\Inventory\FeedConsumption;
 use App\Models\Inventory\FeedConsumptionCorrection;
 use App\Models\Inventory\FeedConsumptionMovement;
 use App\Models\Inventory\FlockFeedingChange;
+use App\Models\Lots\Flock;
 use Carbon\CarbonImmutable;
 use Database\Seeders\DatabaseSeeder;
 use Database\Seeders\Inventory\FlockFeedingDemoSeeder;
@@ -29,7 +30,12 @@ final class FlockFeedingDemoSeederTest extends TestCase
 
         // Mutación: carga la demo oficial y conserva el estado observable.
         $this->seed(DatabaseSeeder::class);
-        $this->assertDatabaseCount('feed_consumptions', 10);
+        $this->assertDatabaseCount('feed_consumptions', 16);
+        $designFlock = Flock::query()->where('code', 'LOT-FEED-TEST')->sole();
+        $designConsumptions = FeedConsumption::query()->where('flock_id', $designFlock->id)
+            ->orderBy('consumption_date')->get();
+        $this->assertCount(13, $designConsumptions);
+        $this->assertSame([9600, 9600, 9600, 11400, 11400, 11400], $designConsumptions->take(-6)->pluck('quantity_grams')->all());
         $this->assertDatabaseCount('feed_consumption_corrections', 2);
         $this->assertDatabaseHas('feed_consumptions', ['mode' => 'manual', 'quantity_grams' => 6500]);
         $this->assertDatabaseHas('feed_consumption_corrections', ['quantity_grams' => 6000]);

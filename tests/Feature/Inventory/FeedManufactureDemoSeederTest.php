@@ -38,7 +38,7 @@ final class FeedManufactureDemoSeederTest extends TestCase
             ]))
             ->with('productionUnit')->orderBy('feed_recipe_id')->orderBy('production_unit_id')->get();
         $this->assertSame([
-            'granja el ombú' => [240000, 360000],
+            'granja el ombú' => [240000 - 3 * 9600, 360000 - 3 * 11400],
             'granja santa clara' => [180000, 300000],
         ], $defenseBalances->groupBy('productionUnit.normalized_name')->sortKeys()
             ->map(fn ($rows): array => $rows->pluck('quantity_grams')->map(fn ($grams): int => (int) $grams)->all())->all());
