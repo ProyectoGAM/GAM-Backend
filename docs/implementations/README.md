@@ -6,6 +6,7 @@ Cada guía describe el alcance entregado, las decisiones de negocio, el contrato
 
 - [Medición reproducible de cobertura del backend](backend-coverage.md)
 - [Actualización de seguridad de PHP en Docker](php-runtime-security-update.md)
+- [Respaldos locales de GAM](local-backups.md)
 - [Identidad y acceso](identity-access-implementation.md)
 - [Modalidades de acceso, credenciales y dispositivos por UP](access-methods-and-production-unit-implementation.md)
 - [Acceso, registro y dispositivos por UP — plan de implementación](access-methods-and-production-unit-implementation-plan.md)

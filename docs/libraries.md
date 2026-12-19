@@ -130,22 +130,9 @@ El paquete resuelve RBAC, pero no garantiza que el usuario tenga acceso a la UP 
 
 - **Paquete:** `spatie/laravel-backup`
 - **Repositorio:** [spatie/laravel-backup](https://github.com/spatie/laravel-backup)
-- **Uso en GAM:** generar backups de PostgreSQL y archivos relevantes y enviarlos a almacenamiento externo.
+- **Uso en GAM:** generar un respaldo diario local de PostgreSQL y de los adjuntos, con retención automática y aviso al administrador.
 
-Ejemplo de planificación en `routes/console.php`:
-
-```php
-use Illuminate\Support\Facades\Schedule;
-
-Schedule::command('backup:run --only-db')
-    ->dailyAt('02:00')
-    ->withoutOverlapping();
-
-Schedule::command('backup:clean')
-    ->dailyAt('03:00');
-```
-
-El contenedor deberá tener `pg_dump` y la extensión ZIP. Los backups deben almacenarse fuera del servidor principal y probarse mediante restauraciones periódicas.
+La imagen incluye `pg_dump` y la extensión ZIP. La [guía de respaldos locales de GAM](implementations/local-backups.md) documenta el Scheduler, el volumen y la recuperación.
 
 ### 3.7 Spatie Laravel Health
 

@@ -84,6 +84,7 @@ COPY routes ./routes
 # package:discover los reconstruya usando sólo las dependencias de producción.
 RUN set -eux; \
     mkdir -p \
+        storage/app/backups \
         storage/app/private \
         storage/app/public \
         storage/framework/cache/data \
