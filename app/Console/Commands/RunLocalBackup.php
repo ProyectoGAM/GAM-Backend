@@ -2,7 +2,9 @@
 
 namespace App\Console\Commands;
 
+use App\Services\Backups\KeepRecentBackups;
 use Illuminate\Console\Command;
+use Illuminate\Database\Connection;
 use Illuminate\Filesystem\FilesystemAdapter;
 use Illuminate\Mail\Message;
 use Illuminate\Support\Facades\DB;
@@ -10,6 +12,7 @@ use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use RuntimeException;
 use Spatie\Backup\Config\Config as BackupConfig;
 use Spatie\Backup\Tasks\Backup\BackupJob;
@@ -23,9 +26,9 @@ final class RunLocalBackup extends Command
 
     protected $signature = 'app:backup-local';
 
-    protected $description = 'Respalda PostgreSQL y los adjuntos de GAM en el volumen local';
+    protected $description = 'Respalda PostgreSQL y los adjuntos de GAM en el volumen local y aplica la retención tras publicar el ZIP';
 
-    public function handle(): int
+    public function handle(KeepRecentBackups $retention): int
     {
         try {
             $disk = Storage::disk('backups');
@@ -43,8 +46,8 @@ final class RunLocalBackup extends Command
                     return self::SUCCESS;
                 }
 
-                $filename = $this->createBackup($disk);
-                $cleanupSucceeded = $this->cleanOldBackups();
+                $published = $this->createBackup($disk);
+                $cleanupSucceeded = $this->cleanOldBackups($retention, $disk, $published);
             } finally {
                 fclose($lock);
             }
@@ -56,6 +59,7 @@ final class RunLocalBackup extends Command
             return self::FAILURE;
         }
 
+        $filename = basename($published);
         $message = "Se realizó el respaldo local de PostgreSQL y los adjuntos de GAM.\nArchivo: {$filename}.";
 
         if (! $cleanupSucceeded) {
@@ -87,25 +91,20 @@ final class RunLocalBackup extends Command
             ->setFilename($filename)
             ->disableSignals();
 
-        $this->ensureFreeSpace($disk, $job);
+        $postgres = DB::connection('pgsql');
+        $this->ensureFreeSpace($disk, $job, $postgres, $config->backup->source->files->include);
 
         try {
             $job->run();
 
             $staged = self::STAGING_DIRECTORY.'/'.$filename;
-            $archive = new ZipArchive;
-
-            if ($archive->open($disk->path($staged), ZipArchive::RDONLY | ZipArchive::CHECKCONS) !== true) {
-                throw new RuntimeException('No se pudo verificar el archivo ZIP del respaldo.');
-            }
-
-            $archive->close();
+            $this->verifyArchive($disk->path($staged), $postgres->getDatabaseName());
 
             if (! $disk->move($staged, $destination)) {
                 throw new RuntimeException('No se pudo guardar el respaldo verificado.');
             }
 
-            return $filename;
+            return $destination;
         } finally {
             try {
                 $disk->deleteDirectory(self::STAGING_DIRECTORY);
@@ -115,10 +114,31 @@ final class RunLocalBackup extends Command
         }
     }
 
-    private function cleanOldBackups(): bool
+    private function verifyArchive(string $path, string $database): void
+    {
+        $archive = new ZipArchive;
+
+        if ($archive->open($path, ZipArchive::RDONLY | ZipArchive::CHECKCONS) !== true) {
+            throw new RuntimeException('No se pudo verificar el archivo ZIP del respaldo.');
+        }
+
+        try {
+            $firstByte = $archive->getFromName("db-dumps/postgresql-{$database}.sql", 1);
+
+            if ($firstByte === false || $firstByte === '') {
+                throw new RuntimeException('El ZIP del respaldo no contiene un dump PostgreSQL no vacío.');
+            }
+        } finally {
+            $archive->close();
+        }
+    }
+
+    private function cleanOldBackups(KeepRecentBackups $retention, FilesystemAdapter $disk, string $published): bool
     {
         try {
-            return $this->call('backup:clean') === self::SUCCESS;
+            $retention->deleteOldBackups($disk, $published);
+
+            return true;
         } catch (Throwable $exception) {
             report($exception);
 
@@ -126,14 +146,32 @@ final class RunLocalBackup extends Command
         }
     }
 
-    private function ensureFreeSpace(FilesystemAdapter $disk, BackupJob $job): void
+    /** @param list<string> $sourceDirectories */
+    private function ensureFreeSpace(FilesystemAdapter $disk, BackupJob $job, Connection $postgres, array $sourceDirectories): void
     {
-        $databaseBytes = (int) DB::connection('pgsql')->scalar('select pg_database_size(current_database())');
+        $databaseBytes = (int) $postgres->scalar('select pg_database_size(current_database())');
         $attachmentsBytes = 0;
+        $sourceRoots = [];
+
+        foreach ($sourceDirectories as $directory) {
+            if (is_link($directory)) {
+                throw new RuntimeException('No se puede respaldar un directorio de adjuntos que sea un enlace simbólico.');
+            }
+
+            if (($root = realpath($directory)) !== false) {
+                $sourceRoots[] = $root.DIRECTORY_SEPARATOR;
+            }
+        }
 
         foreach ($job->filesToBeBackedUp() as $path) {
-            if (is_file($path)) {
-                $attachmentsBytes += File::size($path);
+            // Spatie puede leer el destino de enlaces a archivos aunque no recorra enlaces a directorios.
+            $resolved = realpath($path);
+            if ($resolved === false || ! Str::startsWith($resolved, $sourceRoots)) {
+                throw new RuntimeException('Hay un enlace de adjuntos que apunta fuera de los directorios permitidos.');
+            }
+
+            if (is_file($resolved)) {
+                $attachmentsBytes += File::size($resolved);
             }
         }
 

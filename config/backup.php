@@ -1,6 +1,5 @@
 <?php
 
-use App\Services\Backups\KeepRecentBackups;
 use Spatie\Backup\Notifications\Notifiable;
 use Spatie\Backup\Notifications\Notifications as BackupNotifications;
 use Spatie\Backup\Tasks\Monitor\HealthChecks\MaximumAgeInDays;
@@ -48,7 +47,6 @@ return [
         ],
     ],
 
-    'cleanup' => ['strategy' => KeepRecentBackups::class],
     'maximum_storage_megabytes' => $maximumStorageMegabytes,
     'minimum_free_megabytes' => $minimumFreeMegabytes,
 ];

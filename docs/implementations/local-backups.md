@@ -1,19 +1,21 @@
 # Respaldos locales de GAM
 
-El servicio `scheduler` ejecuta `app:backup-local` a las 02:00 de Montevideo en producción. Spatie genera un ZIP con un dump completo de la base PostgreSQL configurada y los archivos de `storage/app/private` y `storage/app/public`. Las exportaciones temporales de reportes se excluyen. El alcance incluye los comprobantes de combustible y los documentos de vehículos y mantenimiento, además de todas las tablas del sistema.
+El servicio `scheduler` ejecuta `app:backup-local` a las 02:00 de `America/Montevideo` en producción. Spatie genera un ZIP con el esquema y los datos de la conexión `pgsql` y los adjuntos de `storage/app/private` y `storage/app/public`, incluidos los comprobantes de combustible y los documentos de vehículos y mantenimiento. Se excluye `storage/app/private/report-exports`; los archivos de entorno, los logs, la caché y los ZIP anteriores quedan fuera de los directorios de origen. Si durante la comprobación previa se detecta un enlace que apunta fuera de los directorios de adjuntos, el comando cancela el respaldo. Los adjuntos se leen del disco en vivo: no corresponden a una instantánea atómica con el dump PostgreSQL.
 
 Los ZIP se guardan en `GAM/` dentro del volumen privado `backup-data`, montado en el Scheduler en `/var/www/html/storage/app/backups`. El volumen persiste al recrear el contenedor. La recuperación depende del disco de la VPS. Los respaldos usan un comando de consola y no agregan endpoints, migraciones ni permisos en GAM.
 
 ## Configuración
 
-En producción, configurar `ADMIN_EMAIL` y el transporte real de Laravel en `.env.production`. Para SMTP se usa `MAIL_MAILER=smtp` y las variables `MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD` y `MAIL_FROM_ADDRESS` que correspondan al proveedor. Con `MAIL_MAILER=log`, Laravel registra el mensaje localmente. El correo de éxito se envía después de guardar el ZIP validado. Si el respaldo falla, el Scheduler envía un aviso de fallo. Los errores de correo se registran y la copia guardada se conserva.
+En producción, configurar `ADMIN_EMAIL` y el transporte real de Laravel en `.env.production`. Para SMTP se usa `MAIL_MAILER=smtp` y las variables `MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD` y `MAIL_FROM_ADDRESS` que correspondan al proveedor. `MAIL_MAILER=log` no entrega correo: escribe el mensaje si el canal de logs admite el nivel `debug`. El aviso `GAM: respaldo realizado` incluye el nombre del ZIP; si falla la generación o la publicación, el comando intenta enviar `GAM: fallo del respaldo local`.
 
 | Variable | Valor inicial | Efecto |
 | --- | --- | --- |
 | `BACKUP_MAX_STORAGE_MB` | `1024` | Presupuesto en MiB para las copias conservadas. |
 | `BACKUP_MIN_FREE_MB` | `512` | Margen en MiB que se suma al espacio estimado para generar el dump y el ZIP. |
 
-El comando comprueba el espacio libre antes de crear la copia. Se pueden conservar hasta siete ZIP. La limpieza se ejecuta tras publicar la copia y elimina primero las más antiguas hasta cumplir el límite de cantidad y el presupuesto. Se conserva el ZIP más reciente aunque sea mayor que el presupuesto. Un bloqueo sobre el volumen coordina las invocaciones manuales y programadas. Un archivo interrumpido en el directorio temporal queda fuera de la lista de respaldos y se limpia en el siguiente intento.
+Antes de generar el dump y el ZIP temporal, el comando comprueba que haya espacio para ambos y para el margen configurado. Valida que el ZIP del directorio temporal del volumen se pueda abrir y contenga el dump no vacío de `pgsql` antes de moverlo a `GAM/`. Los archivos temporales de una ejecución interrumpida quedan fuera de `GAM/` y se limpian en el siguiente intento.
+
+Solo después de publicar, el comando aplica la retención a archivos regulares directamente en `GAM/` con nombres `AAAA-MM-DD-HH-MM-SS.zip` válidos en UTC. Elimina primero los más antiguos por nombre, no por fecha de modificación, hasta conservar como máximo siete y cumplir el presupuesto. El ZIP recién verificado nunca se elimina durante esa rotación, aunque supere por sí solo el presupuesto o haya otro ZIP con una fecha posterior. Los nombres ajenos y los archivos en subdirectorios no forman parte de la rotación.
 
 ## Ejecución y verificación
 
@@ -24,6 +26,12 @@ docker compose --env-file .env.production -f compose.prod.yaml exec scheduler ph
 docker compose --env-file .env.production -f compose.prod.yaml exec scheduler php artisan backup:list --no-interaction
 ```
 
+`app:backup-local` es el único comando admitido para crear y rotar copias. `backup:list` solo sirve para inspeccionar el destino. No usar `backup:run` ni `backup:clean`: los comandos de Spatie modifican el volumen sin respetar el bloqueo ni las garantías de publicación y retención de GAM.
+
+- Si el bloqueo del volumen está ocupado, la ejecución manual o programada informa `Hay un respaldo de GAM en ejecución.` y sale con código `0`, sin generar, rotar ni enviar correo.
+- Si falta espacio o falla la generación, validación o publicación, el comando sale con código `1`, conserva las copias anteriores e intenta avisar a `ADMIN_EMAIL`.
+- Si falla la limpieza después de publicar, el comando sale con código `1`, conserva el ZIP nuevo y advierte del fallo en el aviso de éxito. Si falla el envío, se registra el error y se conserva el ZIP sin cambiar el código de salida del respaldo. Si `ADMIN_EMAIL` no es válido, se registra una advertencia y no se envía correo.
+
 Para comprobar la recuperación, usar un entorno aislado con PostgreSQL compatible. Extraer el ZIP, importar el SQL de `db-dumps/` en una base vacía con `psql -v ON_ERROR_STOP=1`, y colocar `private/` y `public/` dentro de `storage/app/`. Verificar datos de negocio y la descarga de un adjunto. Conservar por separado la configuración y los secretos del entorno necesarios para recuperar el servicio.
 
-Las pruebas de backend generan un ZIP con `pg_dump` contra la base aislada de PHPUnit, verifican su contenido y comprueban el correo con el transporte de memoria. También ejercitan las reglas de retención y la cancelación por espacio insuficiente. Se probó la restauración del dump en otra base PostgreSQL y la extracción de un adjunto en el entorno de pruebas. La entrega de correo por SMTP y la recuperación del volumen en la VPS se verifican en el despliegue.
+Las pruebas de backend ejecutan `app:backup-local` con `pg_dump` contra PostgreSQL aislado, leen el dump y los adjuntos del ZIP publicado y comprueban los avisos con el transporte de memoria. También prueban la retención, el bloqueo ocupado, el espacio insuficiente, el rechazo de un ZIP inválido y el fallo de correo. Para validar la recuperación, importar el dump en una base vacía y comprobar los datos; abrir el ZIP no sustituye esa prueba.
