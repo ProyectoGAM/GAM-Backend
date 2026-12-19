@@ -28,3 +28,12 @@ Schedule::command('inventario:evaluar-stock-huevos')->everyFiveMinutes()->withou
 Schedule::command('vehiculos:evaluar-intervenciones')->everyFiveMinutes()->withoutOverlapping(30)->onOneServer();
 Schedule::command('vehiculos:evaluar-documentos')->everyFiveMinutes()->withoutOverlapping(30)->onOneServer();
 Schedule::command('app:recover-pending-report-exports')->everyFiveMinutes()->withoutOverlapping()->onOneServer();
+
+Schedule::command('app:backup-local')
+    ->dailyAt('02:00')
+    ->timezone('America/Montevideo')
+    ->environments(['production'])
+    ->withoutOverlapping()
+    ->onOneServer()
+    ->sendOutputTo('/dev/stderr')
+    ->runInBackground();

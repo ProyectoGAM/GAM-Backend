@@ -168,6 +168,14 @@ services:
   scheduler:
     <<: *app
     command: ["php", "artisan", "schedule:work", "--no-interaction"]
+    environment:
+      <<: *app-env
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+      BACKUP_MAX_STORAGE_MB: ${BACKUP_MAX_STORAGE_MB:-1024}
+      BACKUP_MIN_FREE_MB: ${BACKUP_MIN_FREE_MB:-512}
+    volumes:
+      - storage-data:/var/www/html/storage
+      - backup-data:/var/www/html/storage/app/backups
     depends_on:
       api:
         condition: service_healthy
@@ -234,6 +242,7 @@ volumes:
   postgres-data:
   redis-data:
   storage-data:
+  backup-data:
 
 networks:
   backend:
