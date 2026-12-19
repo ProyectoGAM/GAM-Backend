@@ -15,7 +15,9 @@ En producción, configurar `ADMIN_EMAIL` y el transporte real de Laravel en `.en
 
 Antes de generar el dump y el ZIP temporal, el comando comprueba que haya espacio para ambos y para el margen configurado. Valida que el ZIP del directorio temporal del volumen se pueda abrir y contenga el dump no vacío de `pgsql` antes de moverlo a `GAM/`. Los archivos temporales de una ejecución interrumpida quedan fuera de `GAM/` y se limpian en el siguiente intento.
 
-Solo después de publicar, el comando aplica la retención a archivos regulares directamente en `GAM/` con nombres `AAAA-MM-DD-HH-MM-SS.zip` válidos en UTC. Elimina primero los más antiguos por nombre, no por fecha de modificación, hasta conservar como máximo siete y cumplir el presupuesto. El ZIP recién verificado nunca se elimina durante esa rotación, aunque supere por sí solo el presupuesto o haya otro ZIP con una fecha posterior. Los nombres ajenos y los archivos en subdirectorios no forman parte de la rotación.
+Solo después de publicar, el comando considera los ZIP regulares de `GAM/` con nombres `AAAA-MM-DD-HH-MM-SS.zip` válidos en UTC. Conserva hasta siete copias recientes y el último respaldo publicado de cada uno de los dos meses calendario cerrados, según `America/Montevideo`. En diciembre selecciona octubre y noviembre; en enero, noviembre y diciembre. Si falta un mes, no busca un reemplazo más antiguo. Un ZIP que cumple ambas reglas se conserva y se cuenta una sola vez.
+
+Primero se eliminan las copias fuera de ambas ventanas. Si el total todavía supera `BACKUP_MAX_STORAGE_MB`, se eliminan las copias exclusivamente mensuales, de la más antigua a la más nueva, y luego las recientes más antiguas si todavía falta espacio. El ZIP recién verificado se conserva aunque supere por sí solo el tope. Los nombres ajenos y los archivos en subdirectorios no forman parte de la rotación.
 
 ## Ejecución y verificación
 

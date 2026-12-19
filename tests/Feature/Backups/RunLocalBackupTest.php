@@ -2,7 +2,9 @@
 
 namespace Tests\Feature\Backups;
 
+use App\Services\Backups\KeepRecentBackups;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Filesystem\FilesystemAdapter;
 use Illuminate\Mail\Events\MessageSending;
 use Illuminate\Mail\Transport\ArrayTransport;
 use Illuminate\Support\Carbon;
@@ -15,6 +17,7 @@ use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Mockery;
 use PHPUnit\Framework\Attributes\TestWith;
 use Random\Engine\Mt19937;
 use Random\Randomizer;
@@ -119,6 +122,109 @@ final class RunLocalBackupTest extends TestCase
         }
 
         $this->assertMail('GAM: respaldo realizado', "Se realizó el respaldo local de PostgreSQL y los adjuntos de GAM.\nArchivo: ".self::FILENAME.'.');
+    }
+
+    // Cambia los meses elegibles justo a medianoche de Montevideo, no a medianoche UTC.
+    public function test_monthly_backups_roll_over_from_december_to_january_in_montevideo(): void
+    {
+        $disk = Storage::disk('backups');
+        $october = 'GAM/2026-11-01-02-59-59.zip';
+        $november = 'GAM/2026-12-01-02-59-59.zip';
+        $recent = array_map(fn (int $day): string => "GAM/2026-12-{$day}-05-00-00.zip", range(24, 30));
+
+        // Los ZIP con fecha UTC del día siguiente aún pueden corresponder al cierre local anterior.
+        foreach (['GAM/2026-09-30-05-00-00.zip', 'GAM/2026-10-31-05-00-00.zip', $october,
+            'GAM/2026-11-01-03-00-00.zip', $november, 'GAM/2026-12-01-03-00-00.zip', ...$recent] as $path) {
+            $this->storeArchive($path);
+        }
+
+        // Antes y después de medianoche se ejecuta el mismo comando contra el mismo volumen.
+        $decemberName = '2027-01-01-02-30-00.zip';
+        $this->travelTo(Carbon::parse('2026-12-31 23:30:00', 'America/Montevideo'));
+        $this->assertBackupRun(0, "Respaldo guardado: {$decemberName}.\n");
+        $this->assertEqualsCanonicalizing([$october, $november, ...array_slice($recent, -6), 'GAM/'.$decemberName], $disk->allFiles('GAM'));
+
+        $januaryName = '2027-01-01-03-30-00.zip';
+        $this->travelTo(Carbon::parse('2027-01-01 00:30:00', 'America/Montevideo'));
+        $this->assertBackupRun(0, "Respaldo guardado: {$januaryName}.\n");
+        $this->assertEqualsCanonicalizing([$november, ...array_slice($recent, -5), 'GAM/'.$decemberName, 'GAM/'.$januaryName], $disk->allFiles('GAM'));
+    }
+
+    // Un mes sin respaldos no se reemplaza con un ZIP de un mes más antiguo.
+    public function test_month_without_a_backup_does_not_extend_the_monthly_window(): void
+    {
+        $disk = Storage::disk('backups');
+        $october = 'GAM/2026-10-31-05-00-00.zip';
+        $recent = array_map(fn (int $day): string => "GAM/2026-12-{$day}-05-00-00.zip", range(13, 18));
+
+        // Prepara octubre y septiembre, sin ningún ZIP en noviembre.
+        foreach (['GAM/2026-09-30-05-00-00.zip', 'GAM/2026-10-01-05-00-00.zip', $october, ...$recent] as $path) {
+            $this->storeArchive($path);
+        }
+
+        $this->assertBackupRun(0, 'Respaldo guardado: '.self::FILENAME.".\n");
+
+        $this->assertEqualsCanonicalizing([$october, ...$recent, 'GAM/'.self::FILENAME], $disk->allFiles('GAM'));
+    }
+
+    // El ZIP que es reciente y mensual ocupa un solo lugar y se carga una sola vez al presupuesto.
+    public function test_overlapping_archive_only_counts_once_toward_the_shared_budget(): void
+    {
+        config(['backup.maximum_storage_megabytes' => 1]);
+        $disk = Storage::disk('backups');
+        $october = 'GAM/2026-10-31-05-00-00.zip';
+        $november = 'GAM/2026-11-30-05-00-00.zip';
+        $recent = array_map(fn (int $day): string => "GAM/2026-12-{$day}-05-00-00.zip", range(14, 19));
+
+        // El total cabe en un MiB solo si noviembre se cuenta una vez.
+        $this->storeArchive($october, 110 * 1024);
+        $this->storeArchive($november, 200 * 1024);
+        foreach ($recent as $path) {
+            $this->storeArchive($path, 100 * 1024);
+        }
+        $paths = [$october, $november, ...$recent];
+        $size = array_sum(array_map(fn (string $path): int => $disk->size($path), $paths));
+        $this->assertLessThanOrEqual(1024 * 1024, $size);
+        $this->assertGreaterThan(1024 * 1024, $size + $disk->size($november));
+
+        app(KeepRecentBackups::class)->deleteOldBackups($disk, 'GAM/'.self::FILENAME);
+
+        $this->assertEqualsCanonicalizing($paths, $disk->allFiles('GAM'));
+    }
+
+    // Para cumplir el tope se borran primero los ZIP no seleccionados, luego los solo mensuales y por último los recientes.
+    public function test_storage_budget_prunes_outside_windows_before_monthly_only_then_recent_backups(): void
+    {
+        config(['backup.maximum_storage_megabytes' => 1]);
+        $disk = Storage::disk('backups');
+        $outside = ['GAM/2026-09-30-05-00-00.zip', 'GAM/2026-11-15-05-00-00.zip'];
+        $monthly = ['GAM/2026-10-31-05-00-00.zip', 'GAM/2026-11-30-05-00-00.zip'];
+        $recent = array_map(fn (int $day): string => "GAM/2026-12-{$day}-05-00-00.zip", range(13, 18));
+        $published = 'GAM/'.self::FILENAME;
+
+        // Los dos primeros niveles no bastan para llegar a un MiB; salen también los dos recientes más antiguos.
+        foreach ([...$outside, ...$monthly] as $path) {
+            $this->storeArchive($path, 80 * 1024);
+        }
+        foreach ($recent as $path) {
+            $this->storeArchive($path, 150 * 1024);
+        }
+        $this->storeArchive($published, 400 * 1024);
+
+        // Observa el orden de borrado y ejecuta cada eliminación sobre el volumen real de prueba.
+        $deleted = [];
+        $observedDisk = Mockery::mock(FilesystemAdapter::class);
+        $observedDisk->shouldReceive('path')->with('GAM')->andReturn($disk->path('GAM'));
+        $observedDisk->shouldReceive('delete')->andReturnUsing(function (string $path) use ($disk, &$deleted): bool {
+            $deleted[] = $path;
+
+            return $disk->delete($path);
+        });
+        app(KeepRecentBackups::class)->deleteOldBackups($observedDisk, $published);
+
+        $this->assertSame([...$outside, ...$monthly, ...array_slice($recent, 0, 2)], $deleted);
+        $this->assertEqualsCanonicalizing([...array_slice($recent, 2), $published], $disk->allFiles('GAM'));
+        $this->assertLessThanOrEqual(1024 * 1024, array_sum(array_map(fn (string $path): int => $disk->size($path), $disk->allFiles('GAM'))));
     }
 
     // Fija el ZIP recién publicado aunque ya exceda el presupuesto y haya un ZIP con fecha posterior.

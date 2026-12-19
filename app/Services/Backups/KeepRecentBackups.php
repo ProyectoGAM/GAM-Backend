@@ -11,7 +11,7 @@ use Spatie\Backup\Tasks\Backup\BackupJob;
 
 final class KeepRecentBackups
 {
-    private const MAXIMUM_COPIES = 7;
+    private const MAXIMUM_DAILY_COPIES = 7;
 
     public function deleteOldBackups(FilesystemAdapter $disk, string $published): void
     {
@@ -28,7 +28,7 @@ final class KeepRecentBackups
             $date = DateTimeImmutable::createFromFormat('!'.BackupJob::FILENAME_FORMAT, $filename, $utc);
 
             if ($date !== false && $date->format(BackupJob::FILENAME_FORMAT) === $filename) {
-                $archives[$directory.'/'.$filename] = $entry->getSize();
+                $archives[$directory.'/'.$filename] = ['date' => $date, 'bytes' => $entry->getSize()];
             }
         }
 
@@ -37,12 +37,19 @@ final class KeepRecentBackups
         }
 
         ksort($archives, SORT_STRING);
-        $remainingCopies = count($archives);
-        $remainingBytes = array_sum($archives);
+        $daily = $this->selectDaily($archives, $published);
+        $monthly = $this->selectMonthly($archives, $archives[$published]['date']);
+        $selected = $daily + $monthly;
+
+        foreach (array_keys(array_diff_key($archives, $selected)) as $path) {
+            $this->deleteArchive($disk, $path);
+        }
+
+        $remainingBytes = array_sum(array_column($selected, 'bytes'));
         $maximumBytes = config('backup.maximum_storage_megabytes') * 1024 * 1024;
 
-        foreach ($archives as $path => $bytes) {
-            if ($remainingCopies <= self::MAXIMUM_COPIES && $remainingBytes <= $maximumBytes) {
+        foreach (array_diff_key($monthly, $daily) + $daily as $path => $archive) {
+            if ($remainingBytes <= $maximumBytes) {
                 return;
             }
 
@@ -50,12 +57,55 @@ final class KeepRecentBackups
                 continue;
             }
 
-            if (! $disk->delete($path)) {
-                throw new RuntimeException('No se pudo eliminar una copia antigua de GAM.');
-            }
+            $this->deleteArchive($disk, $path);
+            $remainingBytes -= $archive['bytes'];
+        }
+    }
 
-            $remainingCopies--;
-            $remainingBytes -= $bytes;
+    /**
+     * @param  array<string, array{date: DateTimeImmutable, bytes: int}>  $archives
+     * @return array<string, array{date: DateTimeImmutable, bytes: int}>
+     */
+    private function selectDaily(array $archives, string $published): array
+    {
+        $daily = array_slice($archives, -self::MAXIMUM_DAILY_COPIES, preserve_keys: true);
+
+        if (! isset($daily[$published])) {
+            array_shift($daily);
+            $daily = array_intersect_key($archives, $daily + [$published => $archives[$published]]);
+        }
+
+        return $daily;
+    }
+
+    /**
+     * @param  array<string, array{date: DateTimeImmutable, bytes: int}>  $archives
+     * @return array<string, array{date: DateTimeImmutable, bytes: int}>
+     */
+    private function selectMonthly(array $archives, DateTimeImmutable $publishedAt): array
+    {
+        $local = new DateTimeZone('America/Montevideo');
+        $currentMonth = $publishedAt->setTimezone($local)->modify('first day of this month');
+        $latestByMonth = [
+            $currentMonth->modify('-2 months')->format('Y-m') => null,
+            $currentMonth->modify('-1 month')->format('Y-m') => null,
+        ];
+
+        foreach ($archives as $path => $archive) {
+            $month = $archive['date']->setTimezone($local)->format('Y-m');
+
+            if (array_key_exists($month, $latestByMonth)) {
+                $latestByMonth[$month] = $path;
+            }
+        }
+
+        return array_intersect_key($archives, array_flip(array_filter($latestByMonth)));
+    }
+
+    private function deleteArchive(FilesystemAdapter $disk, string $path): void
+    {
+        if (! $disk->delete($path)) {
+            throw new RuntimeException('No se pudo eliminar una copia antigua de GAM.');
         }
     }
 }
