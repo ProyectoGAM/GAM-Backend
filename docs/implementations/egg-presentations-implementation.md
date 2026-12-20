@@ -64,3 +64,19 @@ oscuro y teléfono claro de 390 px, sin desbordamiento horizontal; apertura y
 cancelación del diálogo con foco dentro de él; y habilitación del botón de crear
 al completar el formulario. Esta comprobación no creó ni eliminó presentaciones
 reales; las escrituras se verificaron en la base aislada de pruebas.
+
+## Tipos, colores y excepciones de precio
+
+La migración de catálogos agrega tres tablas vacías y conserva los códigos, equivalencias, precios y bajas anteriores. No necesita seeds. Revertirla elimina las configuraciones nuevas, por lo que se deben respaldar si están en uso.
+
+Bajo `/api/v1/inventario`, el administrador gestiona `tipos-huevos` y `colores-huevos` con GET, POST y PATCH. Cada opción tiene un nombre textual único dentro de su catálogo, sin distinguir mayúsculas ni espacios exteriores. GET incluye inactivas para permitir su reactivación. La inactivación conserva las excepciones y bloquea su uso y edición hasta reactivar. La baja lógica de una presentación conserva sus referencias.
+
+Para una presentación identificada por su código público, bajo `presentaciones-huevos/{presentation}`:
+
+- GET `precios` devuelve solo las excepciones guardadas, incluidas las asociadas a opciones inactivas.
+- PUT `precios/{type}/{color}` establece `unit_price` por unidad de presentación en pesos uruguayos enteros entre 0 y 2147483647. Los parámetros son los identificadores de ambas opciones. DELETE en la misma ruta retira la excepción.
+- GET `precio?egg_type_id=1&egg_color_id=4` consulta sin escribir. Una coincidencia exacta devuelve `specific`, incluso si vale cero. En su ausencia devuelve `base` o `unconfigured` con importe nulo si falta el precio heredado.
+
+Por ejemplo, un maple con base 300 y excepción 330 para tipo 1 blanco sigue costando 330 para esa combinación al cambiar el base a 350. Retirar la excepción hace que cueste 350.
+
+Las escrituras comparten el bloqueo por repartos activos y la auditoría transaccional de Inventario. Esta etapa no modifica las cargas, entregas ni operaciones históricas. El contrato HTTP está en `contracts/openapi/deliveries.yaml`.

@@ -6,6 +6,7 @@ use Database\Factories\Inventory\EggPresentationFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Support\Str;
 
@@ -24,6 +25,11 @@ final class EggPresentation extends Model
         self::creating(function (self $presentation): void {
             $presentation->code ??= (string) Str::ulid();
         });
+    }
+
+    public function prices(): HasMany
+    {
+        return $this->hasMany(EggPresentationPrice::class);
     }
 
     public function getRouteKeyName(): string

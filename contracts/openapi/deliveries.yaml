@@ -9,6 +9,218 @@ tags:
   - name: Repartos
   - name: Inventario
 paths:
+  /api/v1/inventario/tipos-huevos:
+    get:
+      tags: [Inventario]
+      summary: Lista tipos activos e inactivos
+      description: Solo administrador. Las escrituras se bloquean durante repartos activos.
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Operación exitosa
+          content:
+            application/json:
+              schema: { type: object, required: [data], properties: { data: { type: array, items: { $ref: '#/components/schemas/EggOption' } } } }
+        '401': { description: Autenticación requerida }
+        '403': { description: Se requiere administrador }
+        '404': { description: Recurso inexistente o eliminado }
+        '409': { description: Catálogo bloqueado u opción inactiva }
+        '422': { description: Datos inválidos o nombre duplicado }
+    post:
+      tags: [Inventario]
+      summary: Crea una opción del catálogo de tipos
+      description: Solo administrador. Las escrituras se bloquean durante repartos activos.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: false, required: [name], properties: { name: { type: string, minLength: 1, maxLength: 160 } } }
+      responses:
+        '201':
+          description: Registro creado
+          content:
+            application/json:
+              schema: { type: object, required: [data], properties: { data: { $ref: '#/components/schemas/EggOption' } } }
+        '401': { description: Autenticación requerida }
+        '403': { description: Se requiere administrador }
+        '404': { description: Recurso inexistente o eliminado }
+        '409': { description: Catálogo bloqueado u opción inactiva }
+        '422': { description: Datos inválidos o nombre duplicado }
+  /api/v1/inventario/tipos-huevos/{type}:
+    patch:
+      tags: [Inventario]
+      summary: Modifica nombre o estado en el catálogo de tipos
+      description: Solo administrador. Las escrituras se bloquean durante repartos activos.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: type, in: path, required: true, schema: { type: integer, minimum: 1 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: false, minProperties: 1, properties: { name: { type: string, minLength: 1, maxLength: 160 }, is_active: { type: boolean } } }
+      responses:
+        '200':
+          description: Operación exitosa
+          content:
+            application/json:
+              schema: { type: object, required: [data], properties: { data: { $ref: '#/components/schemas/EggOption' } } }
+        '401': { description: Autenticación requerida }
+        '403': { description: Se requiere administrador }
+        '404': { description: Recurso inexistente o eliminado }
+        '409': { description: Catálogo bloqueado u opción inactiva }
+        '422': { description: Datos inválidos o nombre duplicado }
+  /api/v1/inventario/colores-huevos:
+    get:
+      tags: [Inventario]
+      summary: Lista colores activos e inactivos
+      description: Solo administrador. Las escrituras se bloquean durante repartos activos.
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Operación exitosa
+          content:
+            application/json:
+              schema: { type: object, required: [data], properties: { data: { type: array, items: { $ref: '#/components/schemas/EggOption' } } } }
+        '401': { description: Autenticación requerida }
+        '403': { description: Se requiere administrador }
+        '404': { description: Recurso inexistente o eliminado }
+        '409': { description: Catálogo bloqueado u opción inactiva }
+        '422': { description: Datos inválidos o nombre duplicado }
+    post:
+      tags: [Inventario]
+      summary: Crea una opción del catálogo de colores
+      description: Solo administrador. Las escrituras se bloquean durante repartos activos.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: false, required: [name], properties: { name: { type: string, minLength: 1, maxLength: 160 } } }
+      responses:
+        '201':
+          description: Registro creado
+          content:
+            application/json:
+              schema: { type: object, required: [data], properties: { data: { $ref: '#/components/schemas/EggOption' } } }
+        '401': { description: Autenticación requerida }
+        '403': { description: Se requiere administrador }
+        '404': { description: Recurso inexistente o eliminado }
+        '409': { description: Catálogo bloqueado u opción inactiva }
+        '422': { description: Datos inválidos o nombre duplicado }
+  /api/v1/inventario/colores-huevos/{color}:
+    patch:
+      tags: [Inventario]
+      summary: Modifica nombre o estado en el catálogo de colores
+      description: Solo administrador. Las escrituras se bloquean durante repartos activos.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: color, in: path, required: true, schema: { type: integer, minimum: 1 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: false, minProperties: 1, properties: { name: { type: string, minLength: 1, maxLength: 160 }, is_active: { type: boolean } } }
+      responses:
+        '200':
+          description: Operación exitosa
+          content:
+            application/json:
+              schema: { type: object, required: [data], properties: { data: { $ref: '#/components/schemas/EggOption' } } }
+        '401': { description: Autenticación requerida }
+        '403': { description: Se requiere administrador }
+        '404': { description: Recurso inexistente o eliminado }
+        '409': { description: Catálogo bloqueado u opción inactiva }
+        '422': { description: Datos inválidos o nombre duplicado }
+  /api/v1/inventario/presentaciones-huevos/{presentation}/precios:
+    get:
+      tags: [Inventario]
+      summary: Lista únicamente precios específicos guardados en UYU
+      description: Solo administrador. Las escrituras se bloquean durante repartos activos.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: presentation, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: Operación exitosa
+          content:
+            application/json:
+              schema: { type: object, required: [data], properties: { data: { type: array, items: { $ref: '#/components/schemas/EggSpecificPrice' } } } }
+        '401': { description: Autenticación requerida }
+        '403': { description: Se requiere administrador }
+        '404': { description: Recurso inexistente o eliminado }
+        '409': { description: Catálogo bloqueado u opción inactiva }
+        '422': { description: Datos inválidos o nombre duplicado }
+  /api/v1/inventario/presentaciones-huevos/{presentation}/precios/{type}/{color}:
+    put:
+      tags: [Inventario]
+      summary: Establece el precio exacto en pesos uruguayos enteros
+      description: Solo administrador. Las escrituras se bloquean durante repartos activos.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: presentation, in: path, required: true, schema: { type: string } }
+        - { name: type, in: path, required: true, schema: { type: integer, minimum: 1 } }
+        - { name: color, in: path, required: true, schema: { type: integer, minimum: 1 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: false, required: [unit_price], properties: { unit_price: { type: integer, minimum: 0, maximum: 2147483647 } } }
+      responses:
+        '200':
+          description: Operación exitosa
+          content:
+            application/json:
+              schema: { type: object, required: [data], properties: { data: { $ref: '#/components/schemas/EggSpecificPrice' } } }
+        '201':
+          description: Registro creado
+          content:
+            application/json:
+              schema: { type: object, required: [data], properties: { data: { $ref: '#/components/schemas/EggSpecificPrice' } } }
+        '401': { description: Autenticación requerida }
+        '403': { description: Se requiere administrador }
+        '404': { description: Recurso inexistente o eliminado }
+        '409': { description: Catálogo bloqueado u opción inactiva }
+        '422': { description: Datos inválidos o nombre duplicado }
+    delete:
+      tags: [Inventario]
+      summary: Retira la excepción y vuelve al precio base
+      description: Solo administrador. Las escrituras se bloquean durante repartos activos.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: presentation, in: path, required: true, schema: { type: string } }
+        - { name: type, in: path, required: true, schema: { type: integer, minimum: 1 } }
+        - { name: color, in: path, required: true, schema: { type: integer, minimum: 1 } }
+      responses:
+        '204':
+          description: Excepción retirada
+        '401': { description: Autenticación requerida }
+        '403': { description: Se requiere administrador }
+        '404': { description: Recurso inexistente o eliminado }
+        '409': { description: Catálogo bloqueado u opción inactiva }
+        '422': { description: Datos inválidos o nombre duplicado }
+  /api/v1/inventario/presentaciones-huevos/{presentation}/precio:
+    get:
+      tags: [Inventario]
+      summary: Resuelve el precio exacto o el base sin crear combinaciones
+      description: Solo administrador. Las escrituras se bloquean durante repartos activos.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: presentation, in: path, required: true, schema: { type: string } }
+        - { name: egg_type_id, in: query, required: true, schema: { type: integer, minimum: 1 } }
+        - { name: egg_color_id, in: query, required: true, schema: { type: integer, minimum: 1 } }
+      responses:
+        '200':
+          description: Operación exitosa
+          content:
+            application/json:
+              schema: { type: object, required: [data], properties: { data: { $ref: '#/components/schemas/EggResolvedPrice' } } }
+        '401': { description: Autenticación requerida }
+        '403': { description: Se requiere administrador }
+        '404': { description: Recurso inexistente o eliminado }
+        '409': { description: Catálogo bloqueado u opción inactiva }
+        '422': { description: Datos inválidos o nombre duplicado }
   /api/v1/repartos/unidades-productivas:
     get:
       tags: [Repartos]
@@ -446,6 +658,31 @@ components:
       required: true
       schema: { type: string, format: uuid }
   schemas:
+    EggOption:
+      type: object
+      required: [id, name, is_active]
+      properties:
+        id: { type: integer }
+        name: { type: string, maxLength: 160 }
+        is_active: { type: boolean }
+    EggSpecificPrice:
+      type: object
+      required: [egg_type_id, egg_color_id, unit_price]
+      properties:
+        egg_type_id: { type: integer }
+        egg_color_id: { type: integer }
+        unit_price: { type: integer, minimum: 0, maximum: 2147483647 }
+    EggResolvedPrice:
+      type: object
+      required: [presentation_id, egg_type_id, egg_color_id, unit_price, default_unit_price, price_source, currency]
+      properties:
+        presentation_id: { type: string }
+        egg_type_id: { type: integer }
+        egg_color_id: { type: integer }
+        default_unit_price: { type: [integer, 'null'], minimum: 0 }
+        unit_price: { type: [integer, 'null'], minimum: 0, description: Nulo solo si no hay excepción ni base configurado. }
+        price_source: { type: string, enum: [specific, base, unconfigured] }
+        currency: { type: string, enum: [UYU] }
     StartDelivery:
       type: object
       required: [pin, vehicle_id]
