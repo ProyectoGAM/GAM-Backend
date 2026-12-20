@@ -58,6 +58,9 @@ final readonly class CloseDeliveryAction
                 ->where('status', DeliveryStopStatus::Delivered)
                 ->sum('delivered_quantity');
             $lockedDelivery->load(['loads.productionUnit:id,name,latitude,longitude', 'returnProductionUnit:id,name,latitude,longitude', 'stops']);
+            if (($data['returned_quantity'] ?? 0) > 0 && $this->balances->classified($lockedDelivery)) {
+                throw ValidationException::withMessages(['returned_items' => 'Detallá las líneas devueltas para cerrar un reparto con variantes.']);
+            }
             $allocation = isset($data['returned_items'])
                 ? ($data['returned_items'] === [] ? ['quantity' => 0, 'items' => []] : $this->balances->allocate($lockedDelivery, $data['returned_items']))
                 : null;

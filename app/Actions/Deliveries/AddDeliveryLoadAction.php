@@ -15,6 +15,7 @@ use App\Models\FarmStructure\ProductionUnit;
 use App\Models\User;
 use App\Services\Deliveries\DeliveryEggAlerts;
 use App\Services\Deliveries\DeliveryLoadUnits;
+use App\Services\Deliveries\DeliveryUnitBalance;
 use App\Services\IdentityAndAccess\AccessControl;
 use Illuminate\Support\Facades\DB;
 
@@ -24,6 +25,7 @@ final readonly class AddDeliveryLoadAction
         private RecordEggStockTransactionAction $stock,
         private AuditRecorder $audit,
         private DeliveryLoadUnits $units,
+        private DeliveryUnitBalance $balances,
         private DeliveryEggAlerts $eggAlerts,
     ) {}
 
@@ -59,6 +61,9 @@ final readonly class AddDeliveryLoadAction
                 throw new DeliveryConflict('El reparto ya está cerrado.');
             }
             $load = $this->units->calculate($data);
+            if (array_column($load['items'], 'load_line_id') !== []) {
+                $this->balances->assertCanClassify($locked);
+            }
             $quantity = $load['quantity'];
             if ($quantity > 2147483647 - $locked->loaded_quantity) {
                 throw new DeliveryConflict('La carga total supera el máximo permitido.');

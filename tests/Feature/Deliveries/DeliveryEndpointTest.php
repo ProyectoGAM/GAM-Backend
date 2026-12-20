@@ -6,7 +6,9 @@ use App\Actions\Inventory\RecordEggStockTransactionAction;
 use App\Models\CustomersAndAccounts\Customer;
 use App\Models\Deliveries\Delivery;
 use App\Models\FarmStructure\ProductionUnit;
+use App\Models\Inventory\EggColor;
 use App\Models\Inventory\EggPresentation;
+use App\Models\Inventory\EggType;
 use App\Models\Notifications\AppNotification;
 use App\Models\User;
 use App\Models\Vehicles\Vehicle;
@@ -26,6 +28,118 @@ final class DeliveryEndpointTest extends TestCase
 
     /** @var array<string, string> */
     private array $vehiclesByCommand = [];
+
+    public function test_itemized_return_can_include_all_lines_across_multiple_loads(): void
+    {
+        $item = $this->variant();
+        $unit = ProductionUnit::factory()->create();
+        $id = $this->command('POST', '/repartos', [
+            'production_unit_id' => $unit->id, 'items' => array_fill(0, 20, $item),
+        ])->assertCreated()->json('data.id');
+        $this->command('POST', "/repartos/$id/cargas", ['items' => [$item]])->assertOk();
+        $rows = $this->getJson("/api/v1/repartos/$id")->assertOk()
+            ->assertJsonCount(21, 'data.unit_balances.rows')->json('data.unit_balances.rows');
+        $returns = array_map(fn (array $row) => [...$item, 'load_line_id' => $row['load_line_id']], $rows);
+        $payload = ['returned_items' => $returns, 'return_production_unit_id' => $unit->id];
+        $key = (string) Str::uuid();
+        $this->command('POST', "/repartos/$id/cierre", $payload, $key)->assertOk()->assertJsonPath('data.returned_quantity', 630);
+        $this->command('POST', "/repartos/$id/cierre", $payload, $key)->assertOk()->assertJsonCount(21, 'data.returned_items');
+        $this->assertDatabaseCount('egg_stock_transactions', 3);
+    }
+
+    private function variant(): array
+    {
+        $this->signIn(['can_start_deliveries', 'can_view_own_deliveries', 'can_update_own_deliveries']);
+
+        return ['unit' => 'maple', 'eggs_per_unit' => 30, 'amount' => '1',
+            'egg_type_id' => EggType::factory()->create(['name' => '0'])->id,
+            'egg_color_id' => EggColor::factory()->create(['name' => 'Blanco'])->id];
+    }
+
+    public function test_variant_sale_correction_and_return_keep_load_prices_and_identity(): void
+    {
+        $white = $this->variant();
+        $brown = [...$white, 'egg_color_id' => EggColor::factory()->create(['name' => 'Colorado'])->id];
+        $unit = ProductionUnit::factory()->create();
+        $maple = EggPresentation::query()->where('code', 'maple')->firstOrFail();
+        $price = $maple->prices()->create(['egg_type_id' => $white['egg_type_id'], 'egg_color_id' => $white['egg_color_id'], 'unit_price' => 330]);
+        $this->getJson('/api/v1/repartos/unidades')->assertOk()->assertJsonCount(2, 'egg_colors')->assertJsonPath('egg_types.0.name', '0');
+        $start = ['production_unit_id' => $unit->id, 'items' => [$white]];
+        $key = (string) Str::uuid();
+        $response = $this->command('POST', '/repartos', $start, $key)->assertCreated()
+            ->assertJsonPath('data.loads.0.items.0.price_source', 'specific')
+            ->assertJsonPath('data.loads.0.items.0.unit_price', 330);
+        $id = $response->json('data.id');
+        $line = $response->json('data.loads.0.items.0.load_line_id');
+        $this->command('POST', '/repartos', $start, $key)->assertCreated()->assertJsonPath('data.loads.0.items.0.load_line_id', $line);
+        $loadKey = (string) Str::uuid();
+        $this->command('POST', "/repartos/$id/cargas", ['items' => [$brown]], $loadKey)->assertOk();
+        $this->command('POST', "/repartos/$id/cargas", ['items' => [$brown]], $loadKey)->assertOk()->assertJsonPath('data.loaded_quantity', 60);
+
+        // Simula cambios posteriores por fuera del catálogo bloqueado.
+        $price->delete();
+        $maple->update(['default_unit_price' => 999, 'eggs_per_unit' => 24]);
+        EggColor::query()->whereKey($white['egg_color_id'])->update(['name' => 'Otro', 'is_active' => false]);
+        $sale = ['client_reference' => '01K00000000000000000000001', 'status' => 'delivered'];
+        $url = "/repartos/$id/entregas";
+        foreach ([[...$white, 'egg_type_id' => 999999], [...$white, 'unit_price' => 1], [...$white, 'amount' => '2'], [...$brown, 'load_line_id' => $line],
+            ['unit' => 'maple', 'amount' => '1', 'eggs_per_unit' => 30]] as $invalid) {
+            $this->command('POST', $url, $sale + ['items' => [$invalid]])->assertUnprocessable();
+        }
+        $event = (string) Str::uuid();
+        $payload = $sale + ['items' => [$white, [...$brown, 'amount' => '0.5']]];
+        $stop = $this->command('POST', $url, $payload, $event)->assertOk()->assertJsonPath('data.total_amount', '380.000')
+            ->assertJsonPath('data.items.0.egg_color_name', 'Blanco')->assertJsonPath('data.items.0.unit_price', 330)
+            ->assertJsonPath('data.items.1.price_source', 'base')->assertJsonPath('data.items.1.unit_price', 100)->json('data.id');
+        $this->command('POST', $url, $payload, $event)->assertOk()->assertJsonPath('data.id', $stop);
+        $this->command('POST', "$url/$stop/rectificaciones", ['version' => 1, 'motivo' => 'Recuento de maples', 'lineas' => [['indice' => 0, 'cantidad' => '0.5']]])
+            ->assertOk()->assertJsonPath('data.despues.importe', '215.000');
+        $this->assertDatabaseHas('customer_accounts', ['customer_id' => Customer::query()->where('public_id', $sale['client_reference'])->value('id'), 'balance' => '215.000']);
+        $this->command('POST', "/repartos/$id/cierre", ['returned_quantity' => 30, 'return_production_unit_id' => $unit->id])->assertUnprocessable();
+        $this->command('POST', "/repartos/$id/cierre", ['returned_items' => [$white], 'return_production_unit_id' => $unit->id])->assertUnprocessable();
+        $this->command('POST', "/repartos/$id/cierre", ['returned_items' => [[...$white, 'amount' => '0.5'], [...$brown, 'amount' => '0.5']], 'return_production_unit_id' => $unit->id])
+            ->assertOk()->assertJsonPath('data.returned_items.0.load_line_id', $line);
+        $this->getJson("/api/v1/repartos/$id")->assertOk()->assertJsonPath('data.delivered_amount', '215.000')
+            ->assertJsonCount(2, 'data.unit_balances.rows')->assertJsonPath('data.unit_balances.rows.0.remaining_amount', '0')
+            ->assertJsonPath('data.unit_balances.rows.1.remaining_amount', '0');
+    }
+
+    public function test_unpriced_and_partial_variants_fail_but_an_explicit_zero_is_valid(): void
+    {
+        $item = [...$this->variant(), 'amount' => '0.5'];
+        $maple = EggPresentation::query()->where('code', 'maple')->firstOrFail();
+        $maple->update(['default_unit_price' => null]);
+        $partial = $item;
+        unset($partial['egg_type_id']);
+        $this->command('POST', '/repartos', ['items' => [$partial]])->assertUnprocessable();
+        $this->command('POST', '/repartos', ['items' => [$item]])->assertUnprocessable()->assertJsonValidationErrors('items.0.unit');
+        $this->assertDatabaseCount('delivery_loads', 0);
+        $this->command('POST', '/repartos', ['items' => [[...$item, 'egg_type_id' => 999999]]])->assertUnprocessable()->assertJsonValidationErrors('items.0.egg_type_id');
+        $maple->prices()->create(['egg_type_id' => $item['egg_type_id'], 'egg_color_id' => $item['egg_color_id'], 'unit_price' => 0]);
+        $id = $this->command('POST', '/repartos', ['items' => [$item]])->assertCreated()->json('data.id');
+        $this->command('POST', "/repartos/$id/entregas", ['client_reference' => '01K00000000000000000000001', 'status' => 'delivered', 'items' => [$item]])
+            ->assertOk()->assertJsonPath('data.total_amount', '0.000')->assertJsonPath('data.items.0.unit_price', 0);
+        $this->assertDatabaseCount('customer_account_movements', 0);
+    }
+
+    public function test_price_ambiguity_requires_line_and_legacy_items_only_use_their_own_balance(): void
+    {
+        $item = $this->variant();
+        $legacy = ['unit' => 'maple', 'amount' => '1', 'eggs_per_unit' => 30];
+        $start = $this->command('POST', '/repartos', ['items' => [$item, $legacy]])->assertCreated();
+        $id = $start->json('data.id');
+        $line = $start->json('data.loads.0.items.0.load_line_id');
+        EggPresentation::query()->where('code', 'maple')->update(['default_unit_price' => 250]);
+        $this->command('POST', "/repartos/$id/cargas", ['items' => [$item]])->assertOk();
+        $url = "/repartos/$id/entregas";
+        $sale = ['client_reference' => '01K00000000000000000000001', 'status' => 'delivered'];
+        $this->command('POST', $url, $sale + ['items' => [$item]])->assertUnprocessable()->assertJsonValidationErrors('items.0.load_line_id');
+        $this->command('POST', $url, $sale + ['items' => [[...$legacy, 'amount' => '2']]])->assertUnprocessable();
+        $this->command('POST', $url, $sale + ['items' => [[...$item, 'load_line_id' => $line], [...$legacy, 'unit_price' => 50]]])
+            ->assertOk()->assertJsonPath('data.total_amount', '150.000');
+        $this->command('POST', $url, ['client_reference' => '01K00000000000000000000002', 'status' => 'delivered', 'items' => [$item]])
+            ->assertOk()->assertJsonPath('data.total_amount', '250.000');
+    }
 
     /** @param list<string> $permissions */
     private function signIn(array $permissions): User
