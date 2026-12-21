@@ -25,7 +25,7 @@ final class EggPresentationPriceController
 
     public function store(EggCatalogRequest $request, EggPresentation $presentation, EggType $type, EggColor $color, WriteEggCatalogAction $action): JsonResponse
     {
-        $price = $action->price($request->user(), $presentation, $type, $color, $request->integer('unit_price'));
+        $price = $action->price($request->user(), $presentation, $type, $color, $request->integer('unit_price'), createOnly: $request->isMethod('POST'));
 
         return response()->json(['data' => $price->only(['egg_type_id', 'egg_color_id', 'unit_price'])], $price->wasRecentlyCreated ? 201 : 200);
     }

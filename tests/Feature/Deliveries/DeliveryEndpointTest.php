@@ -6,6 +6,7 @@ use App\Actions\Inventory\RecordEggStockTransactionAction;
 use App\Models\CustomersAndAccounts\Customer;
 use App\Models\Deliveries\Delivery;
 use App\Models\FarmStructure\ProductionUnit;
+use App\Models\IdentityAndAccess\Role;
 use App\Models\Inventory\EggColor;
 use App\Models\Inventory\EggPresentation;
 use App\Models\Inventory\EggType;
@@ -120,6 +121,32 @@ final class DeliveryEndpointTest extends TestCase
         $this->command('POST', "/repartos/$id/entregas", ['client_reference' => '01K00000000000000000000001', 'status' => 'delivered', 'items' => [$item]])
             ->assertOk()->assertJsonPath('data.total_amount', '0.000')->assertJsonPath('data.items.0.unit_price', 0);
         $this->assertDatabaseCount('customer_account_movements', 0);
+    }
+
+    public function test_new_specific_price_applies_only_to_subsequent_loads(): void
+    {
+        $item = $this->variant();
+        $driver = auth()->user();
+        $start = $this->command('POST', '/repartos', ['items' => [[...$item, 'amount' => '2']]])->assertCreated();
+        $id = $start->json('data.id');
+        $old = $start->json('data.loads.0.items.0.load_line_id');
+        $sale = ['status' => 'delivered', 'items' => [[...$item, 'load_line_id' => $old]]];
+        $url = "/repartos/$id/entregas";
+        $this->command('POST', $url, $sale + ['client_reference' => '01K00000000000000000000001'])
+            ->assertOk()->assertJsonPath('data.total_amount', '100.000');
+
+        $admin = User::factory()->create();
+        $admin->syncRoles([Role::findOrCreate('admin', 'web')]);
+        Sanctum::actingAs($admin, ['api:access']);
+        $this->postJson("/api/v1/inventario/presentaciones-huevos/maple/precios/{$item['egg_type_id']}/{$item['egg_color_id']}", ['unit_price' => 330])->assertCreated();
+
+        Sanctum::actingAs($driver, ['api:access']);
+        $this->command('POST', "/repartos/$id/cargas", ['items' => [$item]])->assertOk();
+        $this->command('POST', $url, $sale + ['client_reference' => '01K00000000000000000000002'])
+            ->assertOk()->assertJsonPath('data.total_amount', '100.000');
+        $this->command('POST', $url, ['status' => 'delivered', 'items' => [$item], 'client_reference' => '01K00000000000000000000003'])
+            ->assertOk()->assertJsonPath('data.total_amount', '330.000');
+        $this->getJson("/api/v1/repartos/$id")->assertOk()->assertJsonPath('data.delivered_amount', '530.000');
     }
 
     public function test_price_ambiguity_requires_line_and_legacy_items_only_use_their_own_balance(): void

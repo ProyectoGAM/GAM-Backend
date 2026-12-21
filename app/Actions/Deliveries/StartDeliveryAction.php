@@ -68,9 +68,8 @@ final readonly class StartDeliveryAction
                 throw new DeliveryConflict('Ya tienes un reparto activo. Debes cerrarlo antes de iniciar otro.');
             }
 
-            if (! $startedWithoutLoad) {
-                $this->catalog->lock();
-            }
+            // El inicio sin carga también activa el bloqueo global del catálogo.
+            $this->catalog->lock();
             $load = $startedWithoutLoad ? ['quantity' => 0, 'items' => []] : $this->units->calculate($data);
             $unit = $startedWithoutLoad ? null : $this->productionUnit((int) $data['production_unit_id']);
             $vehicle = Vehicle::query()->where('public_id', $data['vehicle_id'])->firstOrFail();

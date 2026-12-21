@@ -17,6 +17,7 @@ use App\Services\Deliveries\DeliveryEggAlerts;
 use App\Services\Deliveries\DeliveryLoadUnits;
 use App\Services\Deliveries\DeliveryUnitBalance;
 use App\Services\IdentityAndAccess\AccessControl;
+use App\Services\Inventory\EggPresentationCatalog;
 use Illuminate\Support\Facades\DB;
 
 final readonly class AddDeliveryLoadAction
@@ -25,6 +26,7 @@ final readonly class AddDeliveryLoadAction
         private RecordEggStockTransactionAction $stock,
         private AuditRecorder $audit,
         private DeliveryLoadUnits $units,
+        private EggPresentationCatalog $catalog,
         private DeliveryUnitBalance $balances,
         private DeliveryEggAlerts $eggAlerts,
     ) {}
@@ -59,6 +61,10 @@ final readonly class AddDeliveryLoadAction
             }
             if ($locked->status !== DeliveryStatus::Active) {
                 throw new DeliveryConflict('El reparto ya está cerrado.');
+            }
+            // Una recarga debe leer todos sus precios antes o después de un alta concurrente.
+            if (array_column($data['items'] ?? [], 'egg_type_id') !== []) {
+                $this->catalog->lock();
             }
             $load = $this->units->calculate($data);
             if (array_column($load['items'], 'load_line_id') !== []) {

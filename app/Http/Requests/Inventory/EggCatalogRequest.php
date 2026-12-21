@@ -23,10 +23,12 @@ final class EggCatalogRequest extends FormRequest
     {
         $id = ['required', 'integer', 'min:1', 'max:9223372036854775807'];
 
+        $price = ['unit_price' => ['required', 'integer:strict', 'min:0', 'max:2147483647']];
+
         return match ($this->method()) {
-            'POST' => ['name' => ['required', 'string', 'max:160']],
+            'POST' => $this->routeIs('api.v1.egg-prices.create') ? $price : ['name' => ['required', 'string', 'max:160']],
             'PATCH' => ['name' => ['required_without:is_active', 'string', 'max:160'], 'is_active' => ['sometimes', 'boolean']],
-            'PUT' => ['unit_price' => ['required', 'integer:strict', 'min:0', 'max:2147483647']],
+            'PUT' => $price,
             'GET', 'HEAD' => $this->routeIs('api.v1.egg-prices.resolve') ? ['egg_type_id' => $id, 'egg_color_id' => $id] : [],
             default => [],
         };

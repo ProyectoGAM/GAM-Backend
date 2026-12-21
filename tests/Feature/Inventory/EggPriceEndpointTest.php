@@ -34,6 +34,65 @@ final class EggPriceEndpointTest extends TestCase
         return $this->postJson(self::ROOT.$catalog.'-huevos', ['name' => $name])->assertCreated()->assertJsonPath('data.is_active', true)->json('data.id');
     }
 
+    public function test_only_create_is_allowed_during_active_delivery_and_retries_never_replace(): void
+    {
+        $type = $this->createOption('tipos', 'Especial');
+        $color = $this->createOption('colores', 'Blanco');
+        $other = $this->createOption('colores', 'Colorado');
+        $root = self::ROOT.'presentaciones-huevos';
+        $url = self::MAPLE."/precios/$type/$color";
+        $this->getJson($root)->assertOk()->assertJsonPath('meta.locked', false)
+            ->assertJsonPath('meta.can_create_specific_price', true);
+
+        $delivery = Delivery::factory()->create();
+        $this->getJson($root)->assertOk()->assertJsonPath('meta.locked', true)
+            ->assertJsonPath('meta.can_create_specific_price', true);
+        $this->putJson($url, ['unit_price' => 100])->assertConflict();
+        $this->postJson($url, ['unit_price' => 330])->assertCreated()
+            ->assertJsonPath('data.unit_price', 330)->assertJsonPath('data.egg_type_id', $type)
+            ->assertJsonPath('data.egg_color_id', $color);
+        $this->postJson($url, ['unit_price' => 330])->assertConflict();
+        $this->postJson($url, ['unit_price' => 999])->assertConflict();
+        $this->putJson($url, ['unit_price' => 999])->assertConflict();
+        $this->deleteJson($url)->assertConflict();
+        $this->postJson($root, ['name' => 'Caja', 'eggs_per_unit' => 12, 'default_unit_price' => 100])->assertConflict();
+        $this->patchJson(self::MAPLE, ['default_unit_price' => 100])->assertConflict();
+        $this->deleteJson(self::MAPLE)->assertConflict();
+        foreach (['tipos-huevos' => $type, 'colores-huevos' => $color] as $path => $id) {
+            $this->postJson(self::ROOT.$path, ['name' => 'Otra opción'])->assertConflict();
+            $this->patchJson(self::ROOT.$path.'/'.$id, ['is_active' => false])->assertConflict();
+        }
+        $delivery->forceFill(['status' => 'completed', 'closed_at' => now()])->save();
+        $this->postJson($url, ['unit_price' => 999])->assertConflict();
+        $this->assertDatabaseHas('egg_presentation_prices', ['unit_price' => 330]);
+        $this->assertSame(1, AuditEntry::query()->where('event', 'egg_presentation_price_created')->count());
+        $this->assertSame(0, AuditEntry::query()->where('event', 'egg_presentation_price_updated')->count());
+        $this->postJson(self::MAPLE."/precios/$type/$other", ['unit_price' => 0])->assertCreated();
+        $this->putJson($url, ['unit_price' => 300])->assertOk()->assertJsonPath('data.unit_price', 300);
+        $this->deleteJson($url)->assertNoContent();
+    }
+
+    public function test_create_only_checks_permissions_live_options_and_audit_rollback(): void
+    {
+        $type = $this->createOption('tipos', '1');
+        $color = $this->createOption('colores', 'Blanco');
+        $other = $this->createOption('colores', 'Inactivo');
+        $this->patchJson(self::ROOT."colores-huevos/$other", ['is_active' => false])->assertOk();
+        $this->deleteJson(self::ROOT.'presentaciones-huevos/huevo')->assertNoContent();
+        Delivery::factory()->create();
+        $url = self::MAPLE."/precios/$type/$color";
+        $this->postJson(self::MAPLE."/precios/$type/$other", ['unit_price' => 1])->assertConflict();
+        $this->postJson(self::ROOT."presentaciones-huevos/huevo/precios/$type/$color", ['unit_price' => 1])->assertNotFound();
+        foreach ([null, -1, 1.5, 2147483648] as $invalid) {
+            $this->postJson($url, ['unit_price' => $invalid])->assertUnprocessable();
+        }
+        $this->mock(AuditRecorder::class)->shouldReceive('record')->once()->andThrow(new \RuntimeException('Auditoría'));
+        $this->postJson($url, ['unit_price' => 1])->assertInternalServerError();
+        Sanctum::actingAs(User::factory()->create(), ['api:access']);
+        $this->postJson($url, ['unit_price' => 1])->assertForbidden();
+        $this->assertDatabaseCount('egg_presentation_prices', 0);
+    }
+
     public function test_only_exact_prices_are_stored_and_base_changes_preserve_them(): void
     {
         foreach (['egg_types', 'egg_colors', 'egg_presentation_prices'] as $table) {

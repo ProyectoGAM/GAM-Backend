@@ -265,6 +265,7 @@ Route::prefix('v1')->name('api.v1.')->group(function (): void {
         Route::patch('/inventario/colores-huevos/{color}', [EggColorController::class, 'update'])->whereNumber('color')->name('egg-colors.update');
         Route::get('/inventario/presentaciones-huevos/{presentation}/precio', [EggPresentationPriceController::class, 'resolve'])->name('egg-prices.resolve');
         Route::get('/inventario/presentaciones-huevos/{presentation}/precios', [EggPresentationPriceController::class, 'index'])->name('egg-prices.index');
+        Route::post('/inventario/presentaciones-huevos/{presentation}/precios/{type}/{color}', [EggPresentationPriceController::class, 'store'])->whereNumber(['type', 'color'])->name('egg-prices.create');
         Route::put('/inventario/presentaciones-huevos/{presentation}/precios/{type}/{color}', [EggPresentationPriceController::class, 'store'])->whereNumber(['type', 'color'])->name('egg-prices.store');
         Route::delete('/inventario/presentaciones-huevos/{presentation}/precios/{type}/{color}', [EggPresentationPriceController::class, 'destroy'])->whereNumber(['type', 'color'])->name('egg-prices.destroy');
         Route::get('/inventario/presentaciones-huevos', [EggPresentationController::class, 'index'])->name('egg-presentations.index');

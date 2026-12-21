@@ -18,7 +18,7 @@ El identificador público es `code`, expuesto como `id`. Crear requiere `name`,
 Ejemplo: `{"name":"Caja de 45 huevos","eggs_per_unit":45,"default_unit_price":100}`.
 Los precios nulos de las definiciones importadas siguen significando «sin configurar».
 
-Todas las escrituras responden 409 mientras exista cualquier reparto activo.
+Las escrituras de presentaciones base responden 409 mientras exista cualquier reparto activo.
 La eliminación exige confirmación en la pantalla; el servidor valida el rol y el
 bloqueo en su propia transacción. Una presentación inexistente o eliminada responde
 404; repetir DELETE no crea otra auditoría. No se requiere clave de idempotencia.
@@ -74,12 +74,21 @@ Bajo `/api/v1/inventario`, el administrador gestiona `tipos-huevos` y `colores-h
 Para una presentación identificada por su código público, bajo `presentaciones-huevos/{presentation}`:
 
 - GET `precios` devuelve solo las excepciones guardadas, incluidas las asociadas a opciones inactivas.
-- PUT `precios/{type}/{color}` establece `unit_price` por unidad de presentación en pesos uruguayos enteros entre 0 y 2147483647. Los parámetros son los identificadores de ambas opciones. DELETE en la misma ruta retira la excepción.
+- POST `precios/{type}/{color}` agrega exclusivamente un precio nuevo. Está habilitado incluso durante repartos activos.
+- Sin repartos activos, PUT `precios/{type}/{color}` establece `unit_price` por unidad de presentación en pesos uruguayos enteros entre 0 y 2147483647. Los parámetros son los identificadores de ambas opciones. DELETE en la misma ruta retira la excepción.
 - GET `precio?egg_type_id=1&egg_color_id=4` consulta sin escribir. Una coincidencia exacta devuelve `specific`, incluso si vale cero. En su ausencia devuelve `base` o `unconfigured` con importe nulo si falta el precio heredado.
 
 Por ejemplo, un maple con base 300 y excepción 330 para tipo 1 blanco sigue costando 330 para esa combinación al cambiar el base a 350. Retirar la excepción hace que cueste 350.
 
-Las escrituras comparten el bloqueo por repartos activos y la auditoría transaccional de Inventario. El contrato HTTP está en `contracts/openapi/deliveries.yaml`.
+### Agregar precio durante un reparto
+
+El listado de presentaciones devuelve `meta.locked` y `meta.can_create_specific_price`. Con `locked: true` se bloquean todas las escrituras de presentaciones base, tipos y colores, además de PUT y DELETE de precios. El botón **Agregar precio** se guía por `can_create_specific_price`, que vale `true` para el administrador incluso con bloqueo. Hace falta una presentación vigente y una combinación de tipo y color activos sin excepción previa.
+
+Usar siempre POST para ese botón, también sin bloqueo. Por ejemplo, POST `/api/v1/inventario/presentaciones-huevos/maple/precios/1/4` con `{"unit_price":330}` devuelve 201 y `{"data":{"egg_type_id":1,"egg_color_id":4,"unit_price":330}}`. Un alta repetida o concurrente devuelve 409 aunque coincida el importe. No convertir el intento en PUT.
+
+La API decide al guardar bajo el bloqueo de la fila común. Si empieza un reparto después de leer la pantalla, PUT, DELETE y las demás escrituras restringidas reciben 409. Si termina el último reparto, vuelven a estar disponibles. POST conserva la condición de alta en ambos estados. Una opción inactiva da 409 y un recurso desaparecido da 404. Ante 404 o 409, volver a consultar presentaciones, tipos, colores y precios antes de continuar.
+
+El alta y la auditoría se confirman juntas. El inicio del reparto y las recargas clasificadas comparten la sincronización del catálogo. Las líneas ya cargadas mantienen el precio original incluso si se venden después del alta. Las nuevas cargas utilizan la excepción confirmada. El contrato HTTP está en `contracts/openapi/deliveries.yaml`.
 
 ## Carga y venta por variante
 

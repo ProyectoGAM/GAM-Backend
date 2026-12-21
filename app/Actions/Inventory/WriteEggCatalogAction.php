@@ -3,6 +3,7 @@
 namespace App\Actions\Inventory;
 
 use App\DTO\AuditAndTraceability\AuditEntryData;
+use App\Exceptions\Inventory\InventoryConflict;
 use App\Interfaces\AuditAndTraceability\AuditRecorder;
 use App\Models\Inventory\EggColor;
 use App\Models\Inventory\EggPresentation;
@@ -21,10 +22,16 @@ final readonly class WriteEggCatalogAction
 {
     public function __construct(private EggPresentationCatalog $catalog, private EggPresentationPriceResolver $resolver, private AuditRecorder $audit) {}
 
-    private function begin(User $actor): void
+    private function begin(User $actor, bool $createOnly = false): void
     {
         if (! $actor->hasRole('admin')) {
             throw new AuthorizationException;
+        }
+        if ($createOnly) {
+            // Serializa el alta con el resto del catálogo, incluso durante repartos activos.
+            $this->catalog->lock();
+
+            return;
         }
         $this->catalog->assertEditable();
     }
@@ -49,13 +56,16 @@ final readonly class WriteEggCatalogAction
     }
 
     /** Un precio nulo indica el retiro explícito de la excepción. */
-    public function price(User $actor, EggPresentation $presentation, EggType $type, EggColor $color, ?int $amount): EggPresentationPrice
+    public function price(User $actor, EggPresentation $presentation, EggType $type, EggColor $color, ?int $amount, bool $createOnly = false): EggPresentationPrice
     {
-        return DB::transaction(function () use ($actor, $presentation, $type, $color, $amount) {
-            $this->begin($actor);
+        return DB::transaction(function () use ($actor, $presentation, $type, $color, $amount, $createOnly) {
+            $this->begin($actor, $createOnly && $amount !== null);
             $unit = EggPresentation::query()->findOrFail($presentation->id);
             $key = $this->resolver->combination(EggType::query()->findOrFail($type->id), EggColor::query()->findOrFail($color->id));
             $price = $unit->prices()->firstOrNew($key);
+            if ($createOnly && $price->exists) {
+                throw new InventoryConflict('Ya existe un precio específico para esta combinación. Actualizá el listado de precios.');
+            }
             $context = ['presentation_id' => $unit->code, ...$key, 'currency' => Money::CURRENCY];
             $before = $price->exists ? [...$context, 'unit_price' => $price->unit_price] : [];
             if ($amount === null) {

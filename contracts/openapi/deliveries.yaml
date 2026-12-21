@@ -13,7 +13,7 @@ paths:
     get:
       tags: [Inventario]
       summary: Lista tipos activos e inactivos
-      description: Solo administrador. Las escrituras se bloquean durante repartos activos.
+      description: Solo administrador. Durante repartos activos solo se permite crear precios específicos mediante POST.
       security: [{ bearerAuth: [] }]
       responses:
         '200':
@@ -29,7 +29,7 @@ paths:
     post:
       tags: [Inventario]
       summary: Crea una opción del catálogo de tipos
-      description: Solo administrador. Las escrituras se bloquean durante repartos activos.
+      description: Solo administrador. Durante repartos activos solo se permite crear precios específicos mediante POST.
       security: [{ bearerAuth: [] }]
       requestBody:
         required: true
@@ -51,7 +51,7 @@ paths:
     patch:
       tags: [Inventario]
       summary: Modifica nombre o estado en el catálogo de tipos
-      description: Solo administrador. Las escrituras se bloquean durante repartos activos.
+      description: Solo administrador. Durante repartos activos solo se permite crear precios específicos mediante POST.
       security: [{ bearerAuth: [] }]
       parameters:
         - { name: type, in: path, required: true, schema: { type: integer, minimum: 1 } }
@@ -75,7 +75,7 @@ paths:
     get:
       tags: [Inventario]
       summary: Lista colores activos e inactivos
-      description: Solo administrador. Las escrituras se bloquean durante repartos activos.
+      description: Solo administrador. Durante repartos activos solo se permite crear precios específicos mediante POST.
       security: [{ bearerAuth: [] }]
       responses:
         '200':
@@ -91,7 +91,7 @@ paths:
     post:
       tags: [Inventario]
       summary: Crea una opción del catálogo de colores
-      description: Solo administrador. Las escrituras se bloquean durante repartos activos.
+      description: Solo administrador. Durante repartos activos solo se permite crear precios específicos mediante POST.
       security: [{ bearerAuth: [] }]
       requestBody:
         required: true
@@ -113,7 +113,7 @@ paths:
     patch:
       tags: [Inventario]
       summary: Modifica nombre o estado en el catálogo de colores
-      description: Solo administrador. Las escrituras se bloquean durante repartos activos.
+      description: Solo administrador. Durante repartos activos solo se permite crear precios específicos mediante POST.
       security: [{ bearerAuth: [] }]
       parameters:
         - { name: color, in: path, required: true, schema: { type: integer, minimum: 1 } }
@@ -137,7 +137,7 @@ paths:
     get:
       tags: [Inventario]
       summary: Lista únicamente precios específicos guardados en UYU
-      description: Solo administrador. Las escrituras se bloquean durante repartos activos.
+      description: Solo administrador. Durante repartos activos solo se permite crear precios específicos mediante POST.
       security: [{ bearerAuth: [] }]
       parameters:
         - { name: presentation, in: path, required: true, schema: { type: string } }
@@ -153,10 +153,40 @@ paths:
         '409': { description: Catálogo bloqueado u opción inactiva }
         '422': { description: Datos inválidos o nombre duplicado }
   /api/v1/inventario/presentaciones-huevos/{presentation}/precios/{type}/{color}:
+    post:
+      tags: [Inventario]
+      summary: Agrega un precio específico sin reemplazar otro
+      description: >
+        Solo administrador. Se admite con o sin reparto activo para una presentación vigente
+        y opciones activas. Se comprueba la combinación dentro de la transacción.
+        Repetir el alta devuelve 409 incluso con el mismo importe. Ante un conflicto,
+        actualizar el catálogo y sus precios sin reintentar mediante PUT.
+        Solo afecta a cargas posteriores.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: presentation, in: path, required: true, schema: { type: string } }
+        - { name: type, in: path, required: true, schema: { type: integer, minimum: 1 } }
+        - { name: color, in: path, required: true, schema: { type: integer, minimum: 1 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: false, required: [unit_price], properties: { unit_price: { type: integer, minimum: 0, maximum: 2147483647 } } }
+      responses:
+        '201':
+          description: Precio creado y auditado
+          content:
+            application/json:
+              schema: { type: object, required: [data], properties: { data: { $ref: '#/components/schemas/EggSpecificPrice' } } }
+        '401': { description: Autenticación requerida }
+        '403': { description: Se requiere administrador }
+        '404': { description: Presentación eliminada o recurso inexistente }
+        '409': { description: La combinación ya tiene un precio específico o una opción está inactiva }
+        '422': { description: Datos inválidos }
     put:
       tags: [Inventario]
-      summary: Establece el precio exacto en pesos uruguayos enteros
-      description: Solo administrador. Las escrituras se bloquean durante repartos activos.
+      summary: Crea o reemplaza un precio en pesos uruguayos enteros solo sin repartos activos
+      description: Solo administrador. Durante repartos activos solo se permite crear precios específicos mediante POST.
       security: [{ bearerAuth: [] }]
       parameters:
         - { name: presentation, in: path, required: true, schema: { type: string } }
@@ -186,7 +216,7 @@ paths:
     delete:
       tags: [Inventario]
       summary: Retira la excepción y vuelve al precio base
-      description: Solo administrador. Las escrituras se bloquean durante repartos activos.
+      description: Solo administrador. Durante repartos activos solo se permite crear precios específicos mediante POST.
       security: [{ bearerAuth: [] }]
       parameters:
         - { name: presentation, in: path, required: true, schema: { type: string } }
@@ -204,7 +234,7 @@ paths:
     get:
       tags: [Inventario]
       summary: Resuelve el precio exacto o el base sin crear combinaciones
-      description: Solo administrador. Las escrituras se bloquean durante repartos activos.
+      description: Solo administrador. Durante repartos activos solo se permite crear precios específicos mediante POST.
       security: [{ bearerAuth: [] }]
       parameters:
         - { name: presentation, in: path, required: true, schema: { type: string } }
@@ -250,12 +280,17 @@ paths:
                 type: object
                 properties:
                   data: { type: array, items: { $ref: '#/components/schemas/DeliveryUnit' } }
-                  meta: { type: object, properties: { locked: { type: boolean } } }
+                  meta:
+                    type: object
+                    required: [locked, can_create_specific_price]
+                    properties:
+                      locked: { type: boolean, description: Bloqueo global por reparto activo. Impide cambios en presentaciones y opciones y el uso de PUT y DELETE de precios. }
+                      can_create_specific_price: { type: boolean, description: Habilita Agregar precio por POST incluso con locked verdadero. El servidor verifica la combinación al guardar. }
         '403': { $ref: '#/components/responses/Forbidden' }
     post:
       tags: [Inventario]
       summary: Crea una presentación con equivalencia y precio entero en UYU
-      description: Solo administrador. Todas las escrituras del catálogo están bloqueadas si existe cualquier reparto activo.
+      description: Solo administrador. No se pueden crear presentaciones base mientras exista un reparto activo.
       security: [{ bearerAuth: [] }]
       requestBody:
         required: true
