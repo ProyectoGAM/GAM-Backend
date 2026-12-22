@@ -37,6 +37,61 @@ final class EggStockEndpointTest extends TestCase
         return $this->json($method, '/api/v1'.$path, $payload, ['Idempotency-Key' => (string) Str::uuid()]);
     }
 
+    public function test_movement_history_filters_receipts_and_shows_revision_ledger_references(): void
+    {
+        $actor = $this->signIn(['can_view_egg_stock', 'can_move_egg_stock', 'can_adjust_egg_stock']);
+        $unit = ProductionUnit::factory()->create();
+        $path = "/production-units/{$unit->id}/egg-stock";
+        $receipt = ['quantity' => 10, 'reason' => 'Opening balance', 'occurred_at' => '2025-08-02T12:00:00-03:00'];
+        $id = $this->command('POST', $path.'/receipts', $receipt)->assertCreated()->json('data.transaction');
+        foreach (['2025-08-01T12:00:00-03:00', '2025-08-03T12:00:00-03:00'] as $date) {
+            $this->command('POST', $path.'/receipts', [...$receipt, 'occurred_at' => $date])->assertCreated();
+        }
+        $this->command('POST', $path.'/issues', [...$receipt, 'type' => 'loss'])->assertCreated();
+        $cancelled = $this->command('POST', $path.'/receipts', $receipt)->assertCreated()->json('data.transaction');
+        $this->command('POST', "/egg-stock/movements/{$cancelled}/cancellation", [
+            'version' => 1, 'correction_reason' => 'Duplicate receipt',
+        ])->assertOk();
+        $this->command('PATCH', "/egg-stock/movements/{$id}", [
+            'version' => 1, 'quantity' => 4, 'correction_reason' => 'Recounted stock',
+        ])->assertOk();
+
+        $this->getJson('/api/v1'.$path.'/movements?status=recorded&type=manual_receipt&date_from=2025-08-02&date_to=2025-08-02&per_page=1')
+            ->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('meta.total', 1)
+            ->assertJsonPath('data.0.id', $id)->assertJsonPath('data.0.quantity', 4);
+
+        $this->getJson("/api/v1/egg-stock/movements/{$id}")
+            ->assertOk()->assertJsonPath('data.id', $id)->assertJsonPath('data.version', 2)
+            ->assertJsonCount(2, 'data.inventory_references')->assertJsonCount(1, 'data.revisions')
+            ->assertJsonPath('data.revisions.0.action', 'correct')
+            ->assertJsonPath('data.revisions.0.before.quantity', 10)
+            ->assertJsonPath('data.revisions.0.after.quantity', 4)
+            ->assertJsonPath('data.revisions.0.created_by', $actor->id)
+            ->assertJsonPath('data.revisions.0.correction_reason', 'Recounted stock');
+    }
+
+    public function test_donation_search_excludes_inactive_units_and_replay_debits_only_once(): void
+    {
+        $this->signIn(['can_view_egg_stock', 'can_move_egg_stock']);
+        $unit = ProductionUnit::factory()->create(['name' => 'North Farm']);
+        ProductionUnit::factory()->inactive()->create(['name' => 'North Annex']);
+        ProductionUnit::factory()->create(['name' => 'South Farm']);
+
+        $this->getJson('/api/v1/donaciones/unidades-productivas?search=north')
+            ->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $unit->id)
+            ->assertJsonPath('meta.current_page', 1);
+
+        $key = (string) Str::uuid();
+        $url = "/api/v1/unidades-productivas/{$unit->id}/donaciones";
+        $payload = ['quantity' => 3, 'reason' => 'School donation', 'occurred_at' => now()->subMinute()->toIso8601String()];
+        $first = $this->postJson($url, $payload, ['Idempotency-Key' => $key])->assertCreated();
+        $this->postJson($url, array_reverse($payload, true), ['Idempotency-Key' => $key])->assertCreated()->assertExactJson($first->json());
+        $this->postJson($url, [...$payload, 'quantity' => 4], ['Idempotency-Key' => $key])->assertConflict();
+        $this->getJson("/api/v1/production-units/{$unit->id}/egg-stock")->assertOk()->assertJsonPath('data.balance', -3);
+        $this->assertDatabaseHas('egg_stock_transactions', ['public_id' => $first->json('data.transaction'), 'type' => 'donation', 'quantity' => 3]);
+        $this->assertDatabaseCount('egg_stock_transactions', 1);
+    }
+
     /** Flujo: registra ingreso manual, salida y pérdida en la cuenta corriente de una UP. */
     public function test_manual_receipt_issue_and_loss_update_integer_balance(): void
     {

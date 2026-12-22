@@ -19,6 +19,22 @@ final class InventoryEndpointTest extends TestCase
 {
     use LazilyRefreshDatabase;
 
+    public function test_duplicate_receipt_lines_do_not_change_stock_or_consume_the_operation_key(): void
+    {
+        [, $product, $location, $supplier] = $this->inventoryScenario();
+        $headers = ['Idempotency-Key' => (string) Str::uuid()];
+        $line = ['product_id' => $product->id, 'stock_location_id' => $location->id, 'quantity' => '2.000000'];
+        $url = '/api/v1/inventory/receipts';
+        $this->postJson($url, ['supplier_id' => $supplier->id, 'lines' => [$line, $line]], $headers)->assertConflict();
+        $this->assertDatabaseCount('inventory_movements', 0);
+        $this->assertDatabaseCount('stock_balances', 0);
+        $this->assertDatabaseMissing('activity_log', ['event' => 'inventory_movement_recorded']);
+        $this->postJson($url, ['supplier_id' => $supplier->id, 'lines' => [$line]], $headers)->assertCreated();
+        $this->assertDatabaseHas('stock_balances', [
+            'product_id' => $product->id, 'stock_location_id' => $location->id, 'on_hand_quantity' => '2.000000',
+        ]);
+    }
+
     // Flujo: ingresa y retira stock; verifica saldo, ledger y auditoría.
     public function test_receipt_and_issue_update_the_projection_and_ledger(): void
     {

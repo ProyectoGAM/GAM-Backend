@@ -18,6 +18,20 @@ final class PoultryHouseEndpointTest extends TestCase
 {
     use LazilyRefreshDatabase;
 
+    public function test_update_rejects_empty_payloads_and_duplicate_names_in_the_same_unit(): void
+    {
+        $house = PoultryHouse::factory()->create(['name' => 'Original house']);
+        PoultryHouse::factory()->create(['production_unit_id' => $house->production_unit_id, 'name' => 'Occupied name']);
+        Sanctum::actingAs($this->userWithPermissions(['can_manage_poultry_houses']), ['*']);
+        $url = "/api/v1/poultry-houses/{$house->id}";
+
+        $this->patchJson($url, [])->assertUnprocessable()->assertJsonValidationErrors(['request']);
+        $this->patchJson($url, ['name' => 'occupied NAME'])->assertUnprocessable()->assertJsonValidationErrors(['name']);
+
+        $this->assertDatabaseHas('poultry_houses', ['id' => $house->id, 'name' => 'Original house']);
+        $this->assertDatabaseCount('activity_log', 0);
+    }
+
     // Flujo: crea un galpón y verifica capacidad, estado inicial y auditoría.
     public function test_valid_payload_creates_poultry_house_without_mutating_capacity(): void
     {

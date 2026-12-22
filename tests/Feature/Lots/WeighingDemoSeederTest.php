@@ -7,6 +7,7 @@ use App\Models\Lots\FlockOperation;
 use App\Models\Lots\Weighing;
 use App\Models\Lots\WeighingMeasurement;
 use App\Models\Lots\WeighingReferenceSettings;
+use App\Models\Notifications\AppNotification;
 use App\Models\User;
 use Database\Seeders\DatabaseSeeder;
 use Database\Seeders\Lots\WeighingDemoSeeder;
@@ -40,11 +41,12 @@ final class WeighingDemoSeederTest extends TestCase
         $this->assertSame(2, Weighing::query()->where('flock_id', $individualFlock->id)->count());
         $this->assertSame(9, WeighingMeasurement::query()->count());
 
-        // Verificación: conserva una captura outlier confirmada y su medición fuera de rango.
-        $this->assertSame(1, Weighing::query()->where('outside_expected_range', true)->count());
+        // Verificación: la demo completa no crea pesajes anómalos ni sus avisos.
+        $this->assertSame(0, Weighing::query()->where('outside_expected_range', true)->count());
+        $this->assertSame(0, AppNotification::query()->where('type', 'weighing_anomaly')->count());
         $this->assertDatabaseHas('weighing_measurements', [
-            'weight_g' => '221.0',
-            'outside_expected_range' => true,
+            'weight_g' => '23.5',
+            'outside_expected_range' => false,
         ]);
 
         // Preparación: guarda el estado completo de pesajes, operaciones y auditorías antes del replay.

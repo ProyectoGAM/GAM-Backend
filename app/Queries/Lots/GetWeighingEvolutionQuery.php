@@ -21,10 +21,10 @@ final readonly class GetWeighingEvolutionQuery
             $query->where('mode', $filters['mode']);
         }
         if (isset($filters['date_from'])) {
-            $query->where('occurred_at', '>=', CarbonImmutable::parse($filters['date_from'], config('lots.timezone'))->startOfDay()->utc());
+            $query->where('occurred_at', '>=', CarbonImmutable::parse($filters['date_from'], config('lots.timezone'))->startOfDay()->toIso8601String());
         }
         if (isset($filters['date_to'])) {
-            $query->where('occurred_at', '<', CarbonImmutable::parse($filters['date_to'], config('lots.timezone'))->addDay()->startOfDay()->utc());
+            $query->where('occurred_at', '<', CarbonImmutable::parse($filters['date_to'], config('lots.timezone'))->addDay()->startOfDay()->toIso8601String());
         }
 
         $unit = (string) ($filters['unit'] ?? 'g');

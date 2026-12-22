@@ -71,6 +71,7 @@ class AuthenticationTest extends TestCase
 
     public function test_web_login_uses_a_cookie_session_without_emitting_a_token(): void
     {
+        config(['sanctum.stateful' => ['localhost:4200']]);
         // Preparación: crea una cuenta con permiso de login web.
         $user = User::factory()->create([
             'email' => 'web-login@example.test',
@@ -79,7 +80,7 @@ class AuthenticationTest extends TestCase
         $user->roles()->firstOrFail()->givePermissionTo(Permission::findOrCreate('can_login_web', 'web'));
 
         // Acción: inicia la sesión stateful desde el origen permitido.
-        $this->withHeader('Origin', 'http://localhost:4200')
+        $login = $this->withHeader('Origin', 'http://localhost:4200')
             ->postJson('/api/v1/auth/web/login', [
                 'email' => 'web-login@example.test',
                 'password' => 'correct-password',
@@ -89,11 +90,35 @@ class AuthenticationTest extends TestCase
             ->assertJsonMissingPath('access_token');
 
         // Verificación: la cookie conserva la sesión al consultar el perfil.
-        $this->withHeader('Origin', 'http://localhost:4200')
+        $cookie = $login->getCookie(config('session.cookie'), false);
+        $this->assertNotNull($cookie);
+        $this->app['auth']->forgetGuards();
+        $this->withCredentials()->withUnencryptedCookie($cookie->getName(), $cookie->getValue())
             ->getJson('/api/v1/me')
             ->assertOk()
             ->assertJsonPath('data.id', $user->id)
             ->assertJsonPath('session.kind', 'personal');
+    }
+
+    public function test_failed_web_login_creates_no_session_and_api_logout_invalidates_a_valid_cookie(): void
+    {
+        config(['sanctum.stateful' => ['localhost:4200']]);
+        $user = User::factory()->create(['password' => 'correct-password']);
+        $user->roles()->firstOrFail()->givePermissionTo(Permission::findOrCreate('can_login_web', 'web'));
+        $this->withHeader('Origin', 'http://localhost:4200')->withCredentials();
+        $url = '/api/v1/auth/web/login';
+        $this->postJson($url, ['email' => $user->email, 'password' => 'incorrect'])
+            ->assertUnauthorized()->assertJsonPath('code', 'INVALID_CREDENTIALS')->assertJsonMissingPath('access_token');
+        $this->assertSame(0, $user->authSessions()->count());
+
+        $login = $this->postJson($url, ['email' => $user->email, 'password' => 'correct-password'])->assertOk();
+        $cookie = $login->getCookie(config('session.cookie'), false);
+        $this->assertNotNull($cookie);
+        $this->app['auth']->forgetGuards();
+        $this->withUnencryptedCookie($cookie->getName(), $cookie->getValue())->postJson('/api/v1/auth/logout')->assertOk();
+        $this->assertNotNull($user->authSessions()->sole()->revoked_at);
+        $this->app['auth']->forgetGuards();
+        $this->getJson('/api/v1/me')->assertUnauthorized();
     }
 
     public function test_delivery_role_can_use_web_login_with_a_personal_account(): void

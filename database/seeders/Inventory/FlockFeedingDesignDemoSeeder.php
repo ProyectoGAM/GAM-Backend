@@ -60,8 +60,12 @@ final class FlockFeedingDesignDemoSeeder extends Seeder
                 }
 
                 $today = CarbonImmutable::now(FlockFeedingResolver::TIMEZONE)->startOfDay();
-                $start = $today->subDays(7);
+                $start = $today->subDays(13);
                 $recipe = FeedRecipe::query()->where('status', FeedRecipeStatus::Active)->orderBy('id')->firstOrFail();
+                $rearingRecipe = FeedRecipe::query()->where('status', FeedRecipeStatus::Active)
+                    ->where('idempotency_key', '6e5dffcd-5f35-49db-a431-c71c59d9230c')->sole();
+                $layingRecipe = FeedRecipe::query()->where('status', FeedRecipeStatus::Active)
+                    ->where('idempotency_key', '25e2ed88-56cf-4d6f-a9a7-79a3b8f56b04')->sole();
                 $breed = Breed::query()->where('status', 'active')->orderBy('id')->firstOrFail();
                 $vaccine = Vaccine::query()->whereHas('product', fn ($query) => $query->where('status', ProductStatus::Active))->orderBy('id')->firstOrFail();
                 $unit = ProductionUnit::query()->where('status', ProductionUnitStatus::Active)->orderBy('id')->firstOrFail();
@@ -76,7 +80,8 @@ final class FlockFeedingDesignDemoSeeder extends Seeder
                     'activities' => [
                         ['type' => 'ration_change', 'title' => 'Ración inicial', 'timing_kind' => 'day', 'start_day' => 1, 'catalog_ref' => $recipe->id, 'grams_per_bird' => 40],
                         ['type' => 'ration_change', 'title' => 'Ración de transición', 'timing_kind' => 'day', 'start_day' => 4, 'catalog_ref' => $recipe->id, 'grams_per_bird' => 60],
-                        ['type' => 'ration_change', 'title' => 'Ración de crecimiento', 'timing_kind' => 'day', 'start_day' => 8, 'catalog_ref' => $recipe->id, 'grams_per_bird' => 80],
+                        ['type' => 'ration_change', 'title' => 'Ración de crecimiento', 'timing_kind' => 'day', 'start_day' => 8, 'catalog_ref' => $rearingRecipe->id, 'grams_per_bird' => 80],
+                        ['type' => 'ration_change', 'title' => 'Ración de postura demo', 'timing_kind' => 'day', 'start_day' => 11, 'catalog_ref' => $layingRecipe->id, 'grams_per_bird' => 95],
                         ['type' => 'manual_practice', 'title' => 'Revisión de comederos y bebederos', 'timing_kind' => 'day', 'start_day' => 1],
                         ['type' => 'manual_practice', 'title' => 'Control de adaptación a la ración', 'timing_kind' => 'day', 'start_day' => 4],
                         ['type' => 'vaccination', 'title' => 'Vacunación inicial de prueba', 'timing_kind' => 'day', 'start_day' => 2],
@@ -132,7 +137,7 @@ final class FlockFeedingDesignDemoSeeder extends Seeder
                 $automatic->execute($flock, $this->key(22), $actor, 'seeder');
 
                 Carbon::setTestNow($today->setTime(0, 0));
-                foreach (range(0, 6) as $offset) {
+                foreach (range(0, 12) as $offset) {
                     $daily->execute($flock->id, $start->addDays($offset)->toDateString());
                 }
                 $consumption = FeedConsumption::query()->where('flock_id', $flock->id)->where('consumption_date', $start->addDays(5)->toDateString())->firstOrFail();

@@ -110,11 +110,7 @@ final class WeighingDesignDemoSeeder extends Seeder
                         continue;
                     }
                     $isGroup = $entryIndex >= 10;
-                    $isAnomaly = ($dayIndex === 5 && in_array($entryIndex, [3, 11], true))
-                        || ($dayIndex < 5 && $entryIndex === ($dayIndex % 2 === 0 ? 8 : 11));
-                    $weight = $isAnomaly
-                        ? $this->anomalousWeight($minimum, $maximum, $entryIndex % 2 === 0)
-                        : $this->normalWeight($minimum, $maximum, $entryIndex);
+                    $weight = $this->normalWeight($minimum, $maximum, $entryIndex);
                     $data = $isGroup
                         ? [
                             'mode' => 'group',
@@ -125,7 +121,6 @@ final class WeighingDesignDemoSeeder extends Seeder
                     Carbon::setTestNow($localDate->setTime(10, 0)->addMinutes($entryIndex * 4));
                     $addEntry->execute($flock, [
                         ...$data,
-                        'confirm_out_of_range' => $isAnomaly,
                         'idempotency_key' => $key,
                     ], $actor, 'seeder');
                 }
@@ -173,14 +168,5 @@ final class WeighingDesignDemoSeeder extends Seeder
             ->multipliedBy($fraction)
             ->plus($minimum)
             ->toScale(1, RoundingMode::HalfUp);
-    }
-
-    private function anomalousWeight(string $minimum, string $maximum, bool $below): string
-    {
-        if ($below && BigDecimal::of($minimum)->isGreaterThan('0.1')) {
-            return (string) BigDecimal::of($minimum)->dividedBy(2, 1, RoundingMode::HalfUp);
-        }
-
-        return (string) BigDecimal::of($maximum)->multipliedBy('1.1')->toScale(1, RoundingMode::HalfUp);
     }
 }

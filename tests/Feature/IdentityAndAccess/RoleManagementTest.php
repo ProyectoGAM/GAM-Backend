@@ -6,6 +6,7 @@ use App\DTO\AuditAndTraceability\AuditEntryData;
 use App\Interfaces\AuditAndTraceability\AuditRecorder;
 use App\Models\AuditAndTraceability\AuditEntry;
 use App\Models\IdentityAndAccess\Role;
+use App\Models\IdentityAndAccess\AuthSession;
 use App\Models\SharedDevice;
 use App\Models\User;
 use App\Services\IdentityAndAccess\AuthSessionService;
@@ -316,19 +317,32 @@ final class RoleManagementTest extends TestCase
     // Flujo: retirar acceso web invalida una cookie personal ya emitida.
     public function test_removing_web_access_revokes_existing_cookie_session(): void
     {
+        config(['sanctum.stateful' => ['localhost:4200']]);
         // Preparación: crea una sesión web y un rol con acceso personal.
-        $this->admin();
+        $admin = $this->admin();
         $role = $this->role(['can_login_web', 'can_login_native']);
-        $user = User::factory()->create();
+        $user = User::factory()->create(['password' => 'correct-password']);
         $user->syncRoles([$role]);
-        $session = app(AuthSessionService::class)->createWebPersonal($user);
+        $this->app['auth']->forgetGuards();
+        $login = $this->withHeader('Origin', 'http://localhost:4200')
+            ->postJson('/api/v1/auth/web/login', ['email' => $user->email, 'password' => 'correct-password'])
+            ->assertOk();
+        $cookie = $login->getCookie(config('session.cookie'), false);
+        $this->assertNotNull($cookie);
+        $session = AuthSession::query()->where('user_id', $user->id)->where('transport', 'cookie')->sole();
+        $this->app['auth']->forgetGuards();
+        $this->withCredentials()->withUnencryptedCookie($cookie->getName(), $cookie->getValue())
+            ->getJson('/api/v1/me')->assertOk()->assertJsonPath('data.id', $user->id);
 
         // Request: desactiva sólo el canal web y comprueba su sesión anterior.
+        $this->app['auth']->forgetGuards();
+        $this->flushHeaders();
+        Sanctum::actingAs($admin);
         $this->putJson('/api/v1/roles/'.$role->id.'/permisos', ['permisos' => ['can_login_native'], 'version' => 1])->assertOk();
         $this->assertSame('permissions_changed', $session->fresh()->revoked_reason);
         $this->app['auth']->forgetGuards();
-        $this->actingAs($user, 'web')->withHeader('Origin', 'http://localhost:4200')
-            ->withSession(['auth_session_id' => $session->id])->getJson('/api/v1/me')->assertUnauthorized();
+        $this->withHeader('Origin', 'http://localhost:4200')->getJson('/api/v1/me')
+            ->assertUnauthorized()->assertJsonPath('code', 'SESSION_REVOKED');
     }
 
     // Flujo: un rol personalizado habilita el canal compartido por permisos y puede perder ese acceso.

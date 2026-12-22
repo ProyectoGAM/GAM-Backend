@@ -22,6 +22,26 @@ final class CombinedReportExportTest extends TestCase
 
     private const string ENDPOINT = '/api/v1/exportaciones-reportes';
 
+    public function test_combined_job_accepts_implicit_group_sort_not_in_explicit_source_sorts(): void
+    {
+        Storage::fake('local');
+        Bus::fake([GenerateReportExport::class]);
+        Sanctum::actingAs($this->owner());
+        $sections = $this->sections();
+        $sections[1] = [
+            'source_key' => 'inventory.movements',
+            'query' => ['groupings' => ['week'], 'metrics' => ['movement_count']],
+        ];
+        $id = $this->postJson(self::ENDPOINT.'/combinadas', ['format' => 'xlsx', 'sections' => $sections],
+            ['Idempotency-Key' => Str::uuid()->toString()])->assertAccepted()
+            ->assertJsonPath('data.query.sections.1.sorts.0.field', 'week')->json('data.id');
+        app()->call([new GenerateReportExport($id), 'handle']);
+        $export = ReportExport::query()->findOrFail($id);
+        $this->assertSame('completed', $export->status->value);
+        Storage::disk('local')->assertExists($export->path);
+        $this->get(self::ENDPOINT.'/'.$id.'/descarga')->assertDownload($export->file_name);
+    }
+
     // Flujo: genera una planilla en orden de selección y exige el permiso de todas las fuentes al descargar.
     public function test_combines_sources_in_order_and_rechecks_access(): void
     {

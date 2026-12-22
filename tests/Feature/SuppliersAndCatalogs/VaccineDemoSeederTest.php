@@ -29,6 +29,10 @@ final class VaccineDemoSeederTest extends TestCase
         $product = Product::query()->where('sku', 'VAC-001')->firstOrFail();
         $before = Vaccine::query()->where('product_id', $product->id)->sole()->getAttributes();
         $inventoryBefore = $this->inventorySnapshot($product->id);
+        $historyProduct = Product::query()->where('sku', 'VAC-DEMO-HIST')->sole();
+        $historyBefore = Vaccine::query()->where('product_id', $historyProduct->id)->sole()->getAttributes();
+        $this->assertFalse($historyProduct->stock_tracked);
+        $this->assertSame(['balances' => [], 'movement_lines' => [], 'movements' => []], $this->inventorySnapshot($historyProduct->id));
         $this->assertFalse($product->stock_tracked);
         $this->assertSame(0, StockBalance::query()->where('product_id', $product->id)->count());
         $this->assertSame(0, InventoryMovementLine::query()->where('product_id', $product->id)->count());
@@ -39,7 +43,8 @@ final class VaccineDemoSeederTest extends TestCase
         // Verificación: no crea ficha ni movimiento y conserva los saldos y líneas históricas.
         $this->assertSame($before, Vaccine::query()->where('product_id', $product->id)->sole()->getAttributes());
         $this->assertSame($inventoryBefore, $this->inventorySnapshot($product->id));
-        $this->assertDatabaseCount('vaccines', 1);
+        $this->assertSame($historyBefore, Vaccine::query()->where('product_id', $historyProduct->id)->sole()->getAttributes());
+        $this->assertDatabaseCount('vaccines', 2);
     }
 
     // Flujo: respeta una ficha previa de VAC-001 creada con una clave de idempotencia distinta.

@@ -1,10 +1,10 @@
-# Seeders del reset de demo y datos de Repartos
+# Seeders locales de demo y datos de Repartos
 
 ## Carga en la VPS
 
-El release con reset habilitado ejecuta `migrate:fresh --seed`. `DatabaseSeeder` carga permisos, administrador, departamentos y presets iniciales de reportes, y luego invoca `LocalDemoDataSeeder`. La carga incluye los roles y usuarios de dispositivo, los dos grupos de clientes, vehículos y la notificación de bienvenida, además de los datos de demo que ya se generaban. Con el reset deshabilitado, el release aplica las migraciones normales.
+En un entorno local descartable, `DatabaseSeeder` carga permisos, administrador, departamentos y presets iniciales de reportes, y luego invoca `LocalDemoDataSeeder`. La carga incluye los roles y usuarios de dispositivo, los dos grupos de clientes, vehículos y la notificación de bienvenida, además de los datos de demo que ya se generaban. El despliegue productivo aplica solo migraciones normales y no ejecuta reset ni seeders.
 
-El stock sanitario conserva su configuración deshabilitada. `HealthStockDemoSeeder` sale sin crear movimientos y los catálogos de medicamentos y vacunas sí se cargan. `ManagementPlanExecutionDemoSeeder` sigue siendo una clase vacía. El reset verifica el permiso `can_view_admin_dashboard` del administrador, el lote `DEMO-LOT-A` y el reparto de demostración cerrado.
+El stock sanitario conserva su configuración deshabilitada. `HealthStockDemoSeeder` sale sin crear movimientos y los catálogos de medicamentos y vacunas sí se cargan. `ManagementPlanExecutionDemoSeeder` sigue siendo una clase vacía.
 
 ## Repartos de demostración
 
@@ -38,6 +38,6 @@ docker compose -f compose.dev.yaml exec -T api php artisan db:seed --class='Data
 
 ## Acceso de prueba en la VPS
 
-Para entrar como repartidor, configurá `DEMO_DELIVERY_PASSWORD` y `DEMO_DELIVERY_PIN` en el `.env.production` de la VPS antes del reset. `DEMO_DELIVERY_EMAIL` permite elegir el correo, cuyo valor predeterminado es `repartidor.demo@gam.test`. Para probar los usuarios de dispositivo, configurá `DEMO_SHARED_USER_PIN`. Los PIN deben tener cuatro dígitos. Si se omiten estas credenciales, se generan valores aleatorios en producción y se pueden restablecer desde la gestión de usuarios. Los valores locales siguen disponibles en el Compose de desarrollo.
+Para entrar como repartidor en una demo local, configurá `DEMO_DELIVERY_PASSWORD` y `DEMO_DELIVERY_PIN` en el entorno local. `DEMO_DELIVERY_EMAIL` permite elegir el correo, cuyo valor predeterminado es `repartidor.demo@gam.test`. Para probar los usuarios de dispositivo, configurá `DEMO_SHARED_USER_PIN`. Los PIN deben tener cuatro dígitos. Los valores locales están disponibles en el Compose de desarrollo. No se ejecutan estas cargas en el despliegue productivo.
 
 El seeder usa el contrato existente de [Repartos](../../contracts/openapi/deliveries.yaml).

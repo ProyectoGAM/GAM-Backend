@@ -12,6 +12,9 @@
 /.idea
 /.nova
 /.phpunit.cache
+/coverage/
+/coverage.rar
+/coverage.zip
 /.vscode
 /.zed
 /auth.json

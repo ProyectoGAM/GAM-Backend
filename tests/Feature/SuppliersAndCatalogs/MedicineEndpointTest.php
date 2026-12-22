@@ -3,7 +3,9 @@
 namespace Tests\Feature\SuppliersAndCatalogs;
 
 use App\Actions\SuppliersAndCatalogs\CreateMedicineAction;
+use App\Actions\SuppliersAndCatalogs\EnsureMedicineProductAction;
 use App\Exceptions\SuppliersAndCatalogs\MedicineConflict;
+use App\Exceptions\SuppliersAndCatalogs\SuppliersAndCatalogsConflict;
 use App\Interfaces\AuditAndTraceability\AuditRecorder;
 use App\Models\AuditAndTraceability\AuditEntry;
 use App\Models\FarmStructure\PoultryHouse;
@@ -317,6 +319,36 @@ final class MedicineEndpointTest extends TestCase
             ->assertUnprocessable()->assertJsonValidationErrors(['per_page', 'page', 'supplier_id', 'search', 'flock_id']);
         $this->patchJson('/api/v1/medicines', [])->assertMethodNotAllowed();
         $this->deleteJson('/api/v1/medicines')->assertMethodNotAllowed();
+    }
+
+    public function test_enabled_health_stock_links_a_single_medicine_product(): void
+    {
+        config(['inventory.health_stock_enabled' => true]);
+        $admin = $this->admin();
+        Sanctum::actingAs($admin, ['*']);
+        $supplier = Supplier::factory()->create();
+        $this->withHeader('Idempotency-Key', (string) Str::uuid())
+            ->postJson('/api/v1/medicines', $this->payload($supplier))->assertCreated();
+
+        $medicine = Medicine::query()->sole();
+        $productId = $medicine->product_id;
+        $this->assertNotNull($productId);
+        $action = app(EnsureMedicineProductAction::class);
+        $this->assertSame($productId, $action->execute($medicine, $admin)->id);
+        $this->assertDatabaseHas('products', [
+            'id' => $productId, 'sku' => 'MED-'.$medicine->public_id,
+            'kind' => 'medicine', 'base_unit' => 'unit', 'stock_tracked' => true,
+        ]);
+        $this->assertSame(1, AuditEntry::query()->where('event', 'medicine_product_linked')->count());
+
+        config(['inventory.health_stock_enabled' => false]);
+        try {
+            $action->execute($medicine, $admin);
+            $this->fail('A disabled stock feature must reject product linking.');
+        } catch (SuppliersAndCatalogsConflict) {
+            $this->assertSame($productId, $medicine->fresh()->product_id);
+            $this->assertSame(1, AuditEntry::query()->where('event', 'medicine_product_linked')->count());
+        }
     }
 
     private function admin(): User

@@ -3,11 +3,41 @@
 namespace Tests\Feature\Lots;
 
 use App\Models\Lots\EggCollection;
+use App\Models\Lots\Flock;
 use Carbon\CarbonImmutable;
 use PHPUnit\Framework\Attributes\TestWith;
 
 final class EggCollectionEndpointTest extends LotsTestCase
 {
+    public function test_collection_reads_are_scoped_to_the_requested_flock_and_local_day(): void
+    {
+        config(['lots.timezone' => 'America/Montevideo']);
+        $actor = $this->signIn(['can_view_egg_collections']);
+        $flock = $this->flock();
+        $other = Flock::factory()->finished()->create(['poultry_house_id' => $flock->poultry_house_id]);
+        $records = EggCollection::factory()->for($flock)->state(['created_by' => $actor->id]);
+        $included = $records->create(['occurred_at' => CarbonImmutable::parse('2026-11-01T03:00:00Z'), 'quantity' => 12]);
+        $records->create(['occurred_at' => CarbonImmutable::parse('2026-11-01T02:59:59Z')]);
+        $records->create(['occurred_at' => CarbonImmutable::parse('2026-11-02T03:00:00Z')]);
+        $records->create(['occurred_at' => $included->occurred_at, 'status' => 'cancelled']);
+        $records->for($other)->create(['occurred_at' => $included->occurred_at]);
+
+        $filters = http_build_query([
+            'date_from' => '2026-11-01', 'date_to' => '2026-11-01', 'status' => 'recorded',
+            'poultry_house_id' => $flock->poultry_house_id, 'production_unit_id' => $flock->production_unit_id,
+            'per_page' => 1,
+        ]);
+
+        $this->getJson("/api/v1/collections?{$filters}&flock_id={$flock->public_id}")->assertOk()
+            ->assertJsonPath('meta.total', 1)->assertJsonPath('data.0.id', $included->public_id);
+        $this->getJson("/api/v1/flocks/{$flock->public_id}/collections?{$filters}")->assertOk()
+            ->assertJsonPath('meta.total', 1)->assertJsonPath('data.0.id', $included->public_id);
+        $this->getJson("/api/v1/collections/{$included->public_id}")->assertOk()
+            ->assertJsonPath('data.flock_id', $flock->public_id)->assertJsonPath('data.quantity', 12);
+        $this->getJson("/api/v1/flocks/{$flock->public_id}/metrics?date_from=2026-11-01&date_to=2026-11-01&poultry_house_id={$flock->poultry_house_id}")
+            ->assertOk()->assertJsonPath('data.flock_id', $flock->public_id)->assertJsonPath('data.total_eggs', 12);
+    }
+
     #[TestWith([0])]
     #[TestWith([-1])]
     // Flujo: no registra producción cuando el lote abierto tiene saldo cero o negativo.

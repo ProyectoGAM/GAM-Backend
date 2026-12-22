@@ -35,17 +35,21 @@ use Database\Seeders\Deliveries\DeliveriesDemoSeeder;
 use Database\Seeders\FarmStructure\MaintenanceDemoSeeder;
 use Database\Seeders\IdentityAndAccess\RoleDemoSeeder;
 use Database\Seeders\IdentityAndAccess\SharedUserDemoSeeder;
+use Database\Seeders\Inventory\DefenseFeedBalanceDemoSeeder;
+use Database\Seeders\Inventory\EggPresentationPricesDemoSeeder;
 use Database\Seeders\Inventory\FeedManufactureDemoSeeder;
 use Database\Seeders\Inventory\FeedRecipeDemoSeeder;
 use Database\Seeders\Inventory\FeedStockDemoSeeder;
 use Database\Seeders\Inventory\FlockFeedingDemoSeeder;
 use Database\Seeders\Inventory\FlockFeedingDesignDemoSeeder;
 use Database\Seeders\Inventory\HealthStockDemoSeeder;
+use Database\Seeders\Lots\DefenseFlockReadinessDemoSeeder;
 use Database\Seeders\Lots\EggHistoryDemoSeeder;
 use Database\Seeders\Lots\EggProductionDemoSeeder;
 use Database\Seeders\Lots\LotsDemoSeeder;
 use Database\Seeders\Lots\WeighingDemoSeeder;
 use Database\Seeders\Lots\WeighingDesignDemoSeeder;
+use Database\Seeders\ManagementPlans\DemoVaccinationHistorySeeder;
 use Database\Seeders\ManagementPlans\ManagementPlanDemoSeeder;
 use Database\Seeders\Notifications\NotificationsDemoSeeder;
 use Database\Seeders\ReportingAndAnalytics\ReportingDemoSeeder;
@@ -82,6 +86,7 @@ final class LocalDemoDataSeeder extends Seeder
         $this->call(FeedStockDemoSeeder::class);
         $this->call(FeedRecipeDemoSeeder::class);
         $this->call(FeedManufactureDemoSeeder::class);
+        $this->call(DefenseFeedBalanceDemoSeeder::class);
 
         $this->seedBalances($products, $locations);
         $this->seedMovements($admin, $products, $locations, $suppliers);
@@ -98,7 +103,10 @@ final class LocalDemoDataSeeder extends Seeder
         app(PrepareStockStorageAction::class)->execute($admin);
         $this->call(HealthStockDemoSeeder::class);
         $this->call(VehiclesDemoSeeder::class);
+        $this->call(EggPresentationPricesDemoSeeder::class);
         $this->call(DeliveriesDemoSeeder::class);
+        $this->call(DemoVaccinationHistorySeeder::class);
+        $this->call(DefenseFlockReadinessDemoSeeder::class);
         $this->call(NotificationsDemoSeeder::class);
     }
 

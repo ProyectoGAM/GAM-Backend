@@ -42,8 +42,7 @@ final class WeighingDemoSeeder extends Seeder
         $this->onceOperation($actor, '00000000-0000-4000-8800-000000000003', fn (string $key): FlockOperation => $weighings->execute($individualFlock, [
             'mode' => 'individual',
             'unit' => 'g',
-            'measurements' => [['weight' => '20.0'], ['weight' => '22.0'], ['weight' => '19.5'], ['weight' => '221.0']],
-            'confirm_out_of_range' => true,
+            'measurements' => [['weight' => '20.0'], ['weight' => '22.0'], ['weight' => '19.5'], ['weight' => '23.5']],
             'occurred_at' => now()->toIso8601String(),
             'idempotency_key' => $key,
         ], $actor, 'seeder'));

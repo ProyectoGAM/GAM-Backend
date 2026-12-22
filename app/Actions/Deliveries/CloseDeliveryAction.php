@@ -31,11 +31,11 @@ final readonly class CloseDeliveryAction
     ) {}
 
     /** @param array{returned_quantity?:int,returned_items?:list<array<string,mixed>>,return_production_unit_id?:int|null,notes?:string|null,odometer_km?:string|null} $data */
-    public function execute(Delivery $delivery, User $actor, array $data, string $idempotencyKey): Delivery
+    public function execute(Delivery $delivery, User $actor, array $data, string $idempotencyKey, bool $publishSurplusNotice = true): Delivery
     {
         $requestHash = hash('sha256', json_encode($data, JSON_THROW_ON_ERROR));
 
-        return DB::transaction(function () use ($delivery, $actor, $data, $idempotencyKey, $requestHash): Delivery {
+        return DB::transaction(function () use ($delivery, $actor, $data, $idempotencyKey, $requestHash, $publishSurplusNotice): Delivery {
             $actor = User::query()->whereKey($actor->id)->lockForUpdate()->firstOrFail();
             app(AccessControl::class)->assertCurrentSession($actor);
             $lockedDelivery = Delivery::query()->whereKey($delivery->getKey())->lockForUpdate()->firstOrFail();
@@ -130,7 +130,7 @@ final readonly class CloseDeliveryAction
                 ],
             ));
 
-            if ($returnUnit !== null) {
+            if ($publishSurplusNotice && $returnUnit !== null) {
                 $this->eggAlerts->surplus($lockedDelivery, $returnUnit, $returned);
             }
             $this->eggAlerts->negativeDeliveryBalance($lockedDelivery, $remaining);

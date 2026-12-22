@@ -29,6 +29,37 @@ final class NotificationEndpointTest extends TestCase
 {
     use LazilyRefreshDatabase;
 
+    #[\PHPUnit\Framework\Attributes\TestWith(['UPPER', null, null, null])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['lots', 'flock', null, null])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['lots', 'flock', '12', '//example.test/external'])]
+    public function test_notification_data_rejects_invalid_module_and_non_internal_references(
+        string $module,
+        ?string $entityType,
+        ?string $entityId,
+        ?string $path,
+    ): void {
+        $this->expectException(\InvalidArgumentException::class);
+        new NotificationData(
+            recipientId: 1, type: 'fixture', sourceKey: 'fixture:1', title: 'Fixture', message: 'Fixture',
+            occurredAt: CarbonImmutable::now(), entityType: $entityType, entityId: $entityId,
+            targetPath: $path, module: $module,
+        );
+    }
+
+    public function test_notification_inbox_signal_carries_no_recipient_or_record_data(): void
+    {
+        $recipient = User::factory()->create();
+        foreach (['can_login_web', 'can_view_notifications'] as $permission) {
+            $recipient->roles()->firstOrFail()->givePermissionTo(Permission::findOrCreate($permission, 'web'));
+        }
+        $session = app(AuthSessionService::class)->createWebPersonal($recipient);
+        $event = new NotificationInboxChanged($recipient->id, null);
+        $channel = 'private-notifications.'.hash('sha256', (string) $session->id);
+        $this->assertSame([$channel], array_map(static fn ($item) => $item->name, $event->broadcastOn()));
+        $this->assertSame('notifications.changed', $event->broadcastAs());
+        $this->assertSame([], $event->broadcastWith());
+    }
+
     // Flujo: una condición sin destinatarios se cuenta al adquirir permiso y abre otro episodio si reaparece.
     public function test_operational_alerts_exist_independently_of_recipients_and_apply_source_permissions(): void
     {

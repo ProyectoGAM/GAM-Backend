@@ -153,6 +153,10 @@ final class ProductionUnitEndpointTest extends TestCase
             'longitude' => '0',
         ])->assertUnprocessable()
             ->assertJsonValidationErrors(['latitude']);
+        $this->postJson('/api/v1/production-units/validate-location', [
+            'latitude' => '1e999',
+            'longitude' => '-56.500000',
+        ])->assertUnprocessable()->assertJsonValidationErrors(['latitude'])->assertJsonMissingValidationErrors(['longitude']);
 
         // Verificación: el mismo límite nacional se aplica al alta de una unidad.
         $this->postJson('/api/v1/production-units', [
