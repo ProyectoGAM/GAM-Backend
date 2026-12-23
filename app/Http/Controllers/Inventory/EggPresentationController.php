@@ -20,7 +20,7 @@ final readonly class EggPresentationController
     public function index(ListEggPresentationsRequest $request, EggPresentationCatalog $catalog): AnonymousResourceCollection
     {
         return EggPresentationResource::collection(EggPresentation::query()->orderBy('name')->orderBy('id')->get())
-            ->additional(['meta' => ['locked' => $catalog->isLocked()]]);
+            ->additional(['meta' => ['locked' => $catalog->isLocked(), 'can_create_specific_price' => true]]);
     }
 
     public function store(StoreEggPresentationRequest $request, SaveEggPresentationAction $action): JsonResponse

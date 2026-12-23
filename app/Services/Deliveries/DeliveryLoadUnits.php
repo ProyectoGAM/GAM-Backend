@@ -2,12 +2,45 @@
 
 namespace App\Services\Deliveries;
 
+use App\Models\Inventory\EggColor;
 use App\Models\Inventory\EggPresentation;
+use App\Models\Inventory\EggType;
+use App\Services\Inventory\EggPresentationPriceResolver;
 use App\ValueObjects\Money;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
 final class DeliveryLoadUnits
 {
+    public function __construct(private readonly EggPresentationPriceResolver $prices) {}
+
+    public function options(): array
+    {
+        return [
+            'egg_types' => EggType::query()->where('is_active', true)->orderBy('name')->get(['id', 'name']),
+            'egg_colors' => EggColor::query()->where('is_active', true)->orderBy('name')->get(['id', 'name']),
+        ];
+    }
+
+    private function snapshot(EggPresentation $unit, array $item, int|string $index): array
+    {
+        if (! isset($item['egg_type_id'])) {
+            return [];
+        }
+        $type = EggType::query()->find($item['egg_type_id']);
+        $color = EggColor::query()->find($item['egg_color_id']);
+        if (! $type?->is_active || ! $color?->is_active) {
+            throw ValidationException::withMessages(["items.$index.egg_type_id" => 'Seleccioná un tipo y color de huevo activos.']);
+        }
+        $price = $this->prices->resolve($unit, $type, $color);
+        if ($price['unit_price'] === null) {
+            throw ValidationException::withMessages(["items.$index.unit" => 'La variante no tiene un precio configurado.']);
+        }
+
+        return [...$price, 'egg_type_name' => $type->name, 'egg_color_name' => $color->name,
+            'load_line_id' => (string) Str::ulid()];
+    }
+
     /** @return list<array{id:string,label:string,category:string,eggs_per_unit:int}> */
     public function catalog(): array
     {
@@ -20,7 +53,7 @@ final class DeliveryLoadUnits
 
     /**
      * @param  array<string, mixed>  $data
-     * @return array{quantity:int,items:list<array{unit:string,label:string,category:string,amount:string,eggs_per_unit:int,eggs:int}>}
+     * @return array{quantity:int,items:list<array<string,mixed>>}
      */
     public function calculate(array $data): array
     {
@@ -62,6 +95,7 @@ final class DeliveryLoadUnits
                 throw ValidationException::withMessages(['items' => 'La carga supera el máximo de huevos permitido.']);
             }
             $items[] = [
+                ...$this->snapshot($unit, $item, $index),
                 'unit' => $item['unit'], 'label' => $unit->name, 'category' => $unit->category, 'amount' => $amount,
                 'eggs_per_unit' => $unit->eggs_per_unit, 'eggs' => $eggs,
             ];

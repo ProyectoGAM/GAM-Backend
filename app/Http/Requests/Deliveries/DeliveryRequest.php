@@ -8,6 +8,20 @@ use Illuminate\Foundation\Http\FormRequest;
 
 abstract class DeliveryRequest extends FormRequest
 {
+    /** @return array<string, list<string>> */
+    protected function variantRules(string $items = 'items', bool $allocation = false): array
+    {
+        $rules = [
+            "$items.*.egg_type_id" => ["required_with:$items.*.egg_color_id", 'integer', 'min:1'],
+            "$items.*.egg_color_id" => ["required_with:$items.*.egg_type_id", 'integer', 'min:1'],
+        ];
+        if ($allocation) {
+            $rules["$items.*.load_line_id"] = ['sometimes', 'ulid'];
+        }
+
+        return $rules;
+    }
+
     public function actor(): User
     {
         /** @var User $actor */

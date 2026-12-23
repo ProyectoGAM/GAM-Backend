@@ -465,7 +465,7 @@ return [
         ],
         'can_manage_egg_presentations' => [
             'module' => 'egg_stock', 'label' => 'Gestionar presentaciones de huevos',
-            'description' => 'Consultar y gestionar presentaciones de huevos; exclusivo de Admin.',
+            'description' => 'Gestionar presentaciones, tipos, colores y precios específicos de huevos. Exclusivo de Admin.',
             'requires' => [], 'admin_only' => true,
         ],
     ],

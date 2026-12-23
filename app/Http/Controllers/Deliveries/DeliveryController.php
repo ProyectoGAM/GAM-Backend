@@ -73,7 +73,7 @@ final readonly class DeliveryController
 
     public function units(ListDeliveryClientsRequest $request, DeliveryLoadUnits $units): JsonResponse
     {
-        return response()->json(['data' => $units->catalog()]);
+        return response()->json(['data' => $units->catalog(), ...$units->options()]);
     }
 
     public function productionUnits(ListDeliveryProductionUnitsRequest $request): JsonResponse
@@ -94,7 +94,7 @@ final readonly class DeliveryController
             $request->idempotencyKey(),
         );
 
-        return (new DeliveryResource($delivery))->additional(['catalog' => $units->catalog()])
+        return (new DeliveryResource($delivery))->additional(['catalog' => $units->catalog(), ...$units->options()])
             ->response()
             ->setStatusCode(Response::HTTP_CREATED);
     }

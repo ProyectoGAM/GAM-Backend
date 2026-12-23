@@ -38,11 +38,19 @@ final class DeliveryPricing
      */
     public function calculate(array $allocated, array $requested): array
     {
-        $definitions = EggPresentation::query()->whereIn('code', array_column($requested, 'unit'))->get()->keyBy('code');
+        $legacy = array_filter($requested, fn (array $item) => ! isset($item['egg_type_id']));
+        $definitions = $legacy === [] ? collect() : EggPresentation::query()->whereIn('code', array_column($legacy, 'unit'))->get()->keyBy('code');
         $prices = [];
         $defaults = [];
         $entered = [];
         foreach ($requested as $index => $item) {
+            if (isset($item['egg_type_id'])) {
+                if (array_key_exists('unit_price', $item)) {
+                    throw ValidationException::withMessages(["items.$index.unit_price" => 'El precio de la variante se fijó al cargarla.']);
+                }
+
+                continue;
+            }
             $key = $item['unit'].'|'.$item['eggs_per_unit'];
             $definition = $definitions->get($item['unit']);
             $default = $definition?->eggs_per_unit === (int) $item['eggs_per_unit'] ? $definition->default_unit_price : null;
@@ -63,11 +71,12 @@ final class DeliveryPricing
         $items = [];
         foreach ($allocated as $item) {
             $key = $item['unit'].'|'.$item['eggs_per_unit'];
-            $price = $prices[$key];
+            $classified = isset($item['load_line_id']);
+            $price = $classified ? $item['unit_price'] : $prices[$key];
             $line = BrickMoney::of($price, Money::CURRENCY, $context)->multipliedBy($item['amount']);
             $total = $total->plus($line);
-            $items[] = [...$item, 'unit_price' => $price, 'default_unit_price' => $defaults[$key],
-                'entered_unit_price' => $entered[$key], 'line_amount' => (string) $line->getAmount()];
+            $items[] = [...$item, 'unit_price' => $price, 'default_unit_price' => $classified ? $item['default_unit_price'] : $defaults[$key],
+                'entered_unit_price' => $classified ? null : $entered[$key], 'line_amount' => (string) $line->getAmount()];
         }
 
         return ['items' => $items, 'total_amount' => (string) $total->getAmount()];

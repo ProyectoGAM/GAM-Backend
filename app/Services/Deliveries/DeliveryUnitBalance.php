@@ -27,6 +27,7 @@ final class DeliveryUnitBalance
             foreach ($items as $item) {
                 $key = $this->key($item);
                 $rows[$key] ??= [
+                    ...$this->snapshot($item),
                     'unit' => $item['unit'], 'label' => $item['label'],
                     'eggs_per_unit' => (int) $item['eggs_per_unit'],
                     'loaded_milli' => 0, 'delivered_milli' => 0, 'returned_milli' => 0,
@@ -70,6 +71,7 @@ final class DeliveryUnitBalance
                 $eggsPerUnit = $row['eggs_per_unit'];
 
                 return [
+                    ...$this->snapshot($row),
                     'unit' => $row['unit'], 'label' => $row['label'], 'eggs_per_unit' => $eggsPerUnit,
                     'loaded_amount' => $this->amount($row['loaded_milli']),
                     'delivered_amount' => $this->amount($row['delivered_milli']),
@@ -85,22 +87,37 @@ final class DeliveryUnitBalance
     }
 
     /**
-     * @param  list<array{unit:string,amount:string,eggs_per_unit:int}>  $requested
-     * @return array{quantity:int,items:list<array{unit:string,label:string,amount:string,eggs_per_unit:int,eggs:int}>}
+     * @param  list<array<string,mixed>>  $requested
+     * @return array{quantity:int,items:list<array<string,mixed>>}
      */
     public function allocate(Delivery $delivery, array $requested): array
     {
         $summary = $this->summarize($delivery);
-        if ($summary['unallocated_delivered_eggs'] > 0) {
+        if ($summary['unallocated_delivered_eggs'] > 0 || $summary['unallocated_returned_eggs'] > 0) {
             throw ValidationException::withMessages(['items' => 'Este reparto tiene entregas anteriores sin presentación; no se puede verificar el saldo por unidad.']);
         }
 
         $available = [];
+        $choices = [];
+        $classified = false;
         foreach ($summary['rows'] as $row) {
             $available[$this->key($row)] = $row;
+            if (isset($row['load_line_id'])) {
+                $classified = true;
+                if ($row['remaining_amount'] !== '0') {
+                    $choices[$this->variant($row)][] = $row['load_line_id'];
+                }
+            }
         }
         $requestedByKey = [];
         foreach ($requested as $index => $item) {
+            if (isset($item['egg_type_id']) && ! isset($item['load_line_id'])) {
+                $lines = $choices[$this->variant($item)] ?? [];
+                if (count($lines) !== 1) {
+                    throw ValidationException::withMessages(["items.$index.load_line_id" => 'Seleccioná una línea disponible de esa variante.']);
+                }
+                $item['load_line_id'] = $lines[0];
+            }
             $key = $this->key($item);
             if (! isset($available[$key])) {
                 throw ValidationException::withMessages(["items.$index.unit" => 'La presentación o su equivalencia no están cargadas en este reparto.']);
@@ -112,6 +129,9 @@ final class DeliveryUnitBalance
         $quantity = 0;
         foreach ($requestedByKey as $key => $milli) {
             $row = $available[$key];
+            if ($classified && $milli > $this->milli($row['remaining_amount'])) {
+                throw ValidationException::withMessages(['items' => 'La cantidad supera el saldo de la línea cargada.']);
+            }
             if ($milli < 1 || $milli > intdiv(2147483647 * 1000, $row['eggs_per_unit'])) {
                 throw ValidationException::withMessages(['items' => 'La cantidad debe ser positiva y no superar el máximo de huevos permitido.']);
             }
@@ -125,6 +145,7 @@ final class DeliveryUnitBalance
                 throw ValidationException::withMessages(['items' => 'La entrega supera el máximo de huevos permitido.']);
             }
             $items[] = [
+                ...$this->snapshot($row),
                 'unit' => $row['unit'], 'label' => $row['label'],
                 'amount' => $this->amount($milli), 'eggs_per_unit' => $row['eggs_per_unit'], 'eggs' => $eggs,
             ];
@@ -133,10 +154,46 @@ final class DeliveryUnitBalance
         return ['quantity' => $quantity, 'items' => $items];
     }
 
-    /** @param array{unit:string,eggs_per_unit:int} $item */
+    /** @param array<string,mixed> $item */
     private function key(array $item): string
     {
-        return $item['unit'].'|'.$item['eggs_per_unit'];
+        return $this->variant($item).'|'.($item['load_line_id'] ?? '');
+    }
+
+    private function variant(array $item): string
+    {
+        return json_encode([(string) $item['unit'], (int) $item['eggs_per_unit'],
+            (int) ($item['egg_type_id'] ?? 0), (int) ($item['egg_color_id'] ?? 0)], JSON_THROW_ON_ERROR);
+    }
+
+    private function snapshot(array $item): array
+    {
+        if (! isset($item['load_line_id'])) {
+            return [];
+        }
+
+        return array_intersect_key($item, array_flip([
+            'load_line_id', 'presentation_id', 'egg_type_id', 'egg_type_name', 'egg_color_id',
+            'egg_color_name', 'unit_price', 'default_unit_price', 'currency', 'price_source',
+        ]));
+    }
+
+    public function classified(Delivery $delivery): bool
+    {
+        return $delivery->loads->contains(fn ($load) => array_column($load->items ?? [], 'load_line_id') !== []);
+    }
+
+    public function assertCanClassify(Delivery $delivery): void
+    {
+        $summary = $this->summarize($delivery->loadMissing(['loads', 'stops']));
+        if ($summary['unallocated_delivered_eggs'] || $summary['unallocated_returned_eggs']) {
+            throw ValidationException::withMessages(['items' => 'No se pueden mezclar variantes con operaciones sin detalle.']);
+        }
+        foreach ($summary['rows'] as $row) {
+            if ($row['remaining_amount'] === null || str_starts_with($row['remaining_amount'], '-')) {
+                throw ValidationException::withMessages(['items' => 'Regularizá los saldos anteriores antes de cargar variantes.']);
+            }
+        }
     }
 
     private function milli(string $amount): int
