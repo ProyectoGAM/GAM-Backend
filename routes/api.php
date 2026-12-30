@@ -296,6 +296,12 @@ Route::prefix('v1')->name('api.v1.')->group(function (): void {
         Route::post('/repartos/{reparto}/cierre', [DeliveryController::class, 'close'])
             ->middleware('throttle:delivery-commands')
             ->name('deliveries.close');
+        Route::post('/repartos/{reparto}/conciliacion', [DeliveryController::class, 'reconcile'])
+            ->middleware('throttle:delivery-commands')
+            ->name('deliveries.reconcile');
+        Route::get('/repartos/{reparto}/operaciones-tardias', [DeliveryController::class, 'operationReviews'])->name('deliveries.operation-reviews.index');
+        Route::post('/repartos/{reparto}/operaciones-tardias/{operacion}/revision', [DeliveryController::class, 'reviewOperation'])
+            ->whereUlid('operacion')->middleware('throttle:delivery-commands')->name('deliveries.operation-reviews.store');
 
         Route::get('/permisos', [RoleController::class, 'permissions'])->name('permissions.index');
         Route::get('/roles', [RoleController::class, 'index'])->name('roles.index');

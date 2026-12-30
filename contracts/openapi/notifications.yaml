@@ -298,7 +298,7 @@ components:
       name: operationalAlertType
       in: path
       required: true
-      schema: {$ref: '#/components/schemas/TipoAlertaOperativa'}
+      schema: {$ref: '#/components/schemas/TipoAlertaConfigurable'}
     Notificacion:
       name: notificacion
       in: path
@@ -401,9 +401,14 @@ components:
         - weighing_anomaly
         - delivery_egg_surplus
         - delivery_egg_balance_negative
+        - delivery_automatically_closed
         - vehicle_maintenance_due
         - vehicle_maintenance_plan_due
         - vehicle_document_expiring
+    TipoAlertaConfigurable:
+      allOf:
+        - $ref: '#/components/schemas/TipoAlertaOperativa'
+        - not: {const: delivery_automatically_closed}
     CambioConfiguracionAlerta:
       type: object
       additionalProperties: false
@@ -436,7 +441,7 @@ components:
       type: object
       required: [tipo, nombre, modulo, unidad_productiva_id, ruta, configuracion, campos, criterio_relacionado]
       properties:
-        tipo: {$ref: '#/components/schemas/TipoAlertaOperativa'}
+        tipo: {$ref: '#/components/schemas/TipoAlertaConfigurable'}
         nombre: {type: string}
         modulo: {$ref: '#/components/schemas/Modulo'}
         unidad_productiva_id: {type: [integer, 'null'], description: Null identifica el ámbito general}
@@ -503,6 +508,9 @@ components:
             Repartos publica delivery_egg_balance_negative con urgencia alta si las entregas superan la carga.
             Al regularizar el saldo, resuelve la alerta. El aviso informativo delivery_egg_surplus se publica
             con urgencia baja al ingresar el sobrante en la UP de destino.
+            Repartos publica delivery_automatically_closed con urgencia media (nivel 2) para Admin.
+            Hay un episodio por reparto, que permanece abierto mientras falte revisar ventas o cobros tardíos
+            o completar la conciliación física. Si llega un evento luego de resolverlo, se reactiva el mismo episodio.
             Vehículos publica vehicle_maintenance_due con urgencia baja desde tres días antes y alta a partir del
             día posterior a la fecha prevista si la intervención sigue pendiente. Completarla o anularla resuelve el aviso.
             vehicle_maintenance_plan_due avisa a 30 días o 500 km del límite y sube a alta al alcanzarlo.

@@ -2,6 +2,7 @@
 
 namespace App\Actions\CustomersAndAccounts;
 
+use App\Actions\Deliveries\ReceiveLateDeliveryOperationAction;
 use App\Enums\Deliveries\DeliveryStatus;
 use App\Enums\Deliveries\DeliveryStopStatus;
 use App\Exceptions\CustomersAndAccounts\CustomerAccountConflict;
@@ -17,7 +18,8 @@ use Illuminate\Support\Facades\Validator;
 
 final readonly class RecordCustomerPaymentAction
 {
-    public function __construct(private CustomerOperationRunner $operations, private CustomerAccountLedger $ledger) {}
+    public function __construct(private CustomerOperationRunner $operations, private CustomerAccountLedger $ledger,
+        private ReceiveLateDeliveryOperationAction $late) {}
 
     public function execute(Customer $customer, User $actor, array $data, string $key, ?Delivery $delivery = null): CustomerOperation
     {
@@ -28,7 +30,9 @@ final readonly class RecordCustomerPaymentAction
             'client_event_id' => ['sometimes', 'uuid'],
             'occurred_at' => ['sometimes', 'date'],
             'delivery_stop_id' => $delivery === null ? ['prohibited'] : ['sometimes', 'required', 'integer', 'min:1'],
+            'venta_evento_id' => $delivery === null ? ['prohibited'] : ['sometimes', 'required', 'uuid', 'prohibits:delivery_stop_id'],
         ])->validate();
+        $submittedData = $data;
         $data['amount'] = CustomerAmounts::decimal(CustomerAmounts::parse($data['amount']));
         if (isset($data['delivery_stop_id'])) {
             $data['delivery_stop_id'] = (int) $data['delivery_stop_id'];
@@ -39,14 +43,22 @@ final readonly class RecordCustomerPaymentAction
 
         return $this->operations->run('payment', $key, ['customer' => $customer->public_id, 'delivery' => $delivery?->public_id, 'data' => $data],
             $actor, $delivery === null ? 'pay' : 'can_update_own_deliveries',
-            function (CustomerOperation $operation, User $actor) use ($customer, $data, $delivery): array {
+            function (CustomerOperation $operation, User $actor) use ($customer, $data, $delivery, $submittedData): array {
                 if ($delivery !== null) {
                     $currentDelivery = Delivery::query()->whereKey($delivery->id)->lockForUpdate()->firstOrFail();
                     if ($currentDelivery->driver_id !== $actor->id) {
                         throw new AuthorizationException;
                     }
                     if ($currentDelivery->status !== DeliveryStatus::Active) {
-                        throw new CustomerAccountConflict('El reparto ya está cerrado.');
+                        if (! $this->late->accepts($currentDelivery)) {
+                            throw new CustomerAccountConflict('El reparto ya está cerrado.');
+                        }
+                        $current = Customer::query()->whereKey($customer->id)->lockForUpdate()->firstOrFail();
+
+                        return $this->late->execute($currentDelivery, $operation, $current, $actor, $submittedData);
+                    }
+                    if (isset($data['venta_evento_id'])) {
+                        throw new CustomerAccountConflict('El vínculo por evento se admite para cobros pendientes de revisión luego del cierre automático.');
                     }
                     if (isset($data['delivery_stop_id'])) {
                         $stop = $currentDelivery->stops()->where('customer_id', $customer->id)

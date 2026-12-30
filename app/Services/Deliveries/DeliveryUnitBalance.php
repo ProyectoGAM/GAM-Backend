@@ -90,7 +90,7 @@ final class DeliveryUnitBalance
      * @param  list<array<string,mixed>>  $requested
      * @return array{quantity:int,items:list<array<string,mixed>>}
      */
-    public function allocate(Delivery $delivery, array $requested): array
+    public function allocate(Delivery $delivery, array $requested, bool $confirmingPhysicalReturn = false): array
     {
         $summary = $this->summarize($delivery);
         if ($summary['unallocated_delivered_eggs'] > 0 || $summary['unallocated_returned_eggs'] > 0) {
@@ -129,7 +129,10 @@ final class DeliveryUnitBalance
         $quantity = 0;
         foreach ($requestedByKey as $key => $milli) {
             $row = $available[$key];
-            if ($classified && $milli > $this->milli($row['remaining_amount'])) {
+            if ($confirmingPhysicalReturn && $milli > $this->milli($row['loaded_amount'])) {
+                throw ValidationException::withMessages(['returned_items' => 'La devolución física supera la cantidad originalmente cargada en la línea.']);
+            }
+            if (! $confirmingPhysicalReturn && $classified && $milli > $this->milli($row['remaining_amount'])) {
                 throw ValidationException::withMessages(['items' => 'La cantidad supera el saldo de la línea cargada.']);
             }
             if ($milli < 1 || $milli > intdiv(2147483647 * 1000, $row['eggs_per_unit'])) {

@@ -8,6 +8,7 @@ use App\DTO\Notifications\NotificationData;
 use App\Enums\Notifications\NotificationUrgency;
 use App\Enums\Notifications\OperationalAlertType;
 use App\Models\Deliveries\Delivery;
+use App\Models\Deliveries\DeliveryOperationReview;
 use App\Models\FarmStructure\ProductionUnit;
 use App\Models\Notifications\AppNotification;
 use App\Services\IdentityAndAccess\ProductionUnitAccess;
@@ -20,6 +21,8 @@ final readonly class DeliveryEggAlerts
 {
     private const OperationalAlertType NEGATIVE_BALANCE = OperationalAlertType::DeliveryEggBalanceNegative;
 
+    private const OperationalAlertType AUTOMATIC_CLOSE = OperationalAlertType::DeliveryAutomaticallyClosed;
+
     private const string TARGET_PATH = '/administracion/repartos/repartos';
 
     public function __construct(
@@ -30,6 +33,54 @@ final readonly class DeliveryEggAlerts
         private OperationalAlertProjection $operationalAlerts,
         private ResolveAlertNotificationAction $resolveNotification,
     ) {}
+
+    public function automaticClosure(Delivery $delivery): void
+    {
+        $pending = $delivery->operationReviews()->where('status', DeliveryOperationReview::PENDING)->count();
+        $needsReconciliation = $delivery->needsPhysicalReconciliation();
+        if ($pending === 0 && ! $needsReconciliation) {
+            $this->resolveAutomaticClosure($delivery);
+
+            return;
+        }
+
+        $type = self::AUTOMATIC_CLOSE;
+        $title = $pending > 0 ? 'Reparto cerrado con ventas o cobros pendientes de revisión' : $type->label();
+        $message = $pending > 0 ? "Hay {$pending} operaciones tardías para revisar desde el detalle del reparto." : '';
+        if ($needsReconciliation) {
+            $message = trim($message.' Revisá el saldo y confirmá la devolución física desde el detalle del reparto.');
+        }
+        $this->operationalAlerts->open(null, $type, 'can_view_delivery_history', 'delivery', $delivery->public_id, $delivery->closed_at, [
+            'entity_id' => $delivery->public_id,
+            'target_path' => self::TARGET_PATH,
+            'urgency' => NotificationUrgency::Medium,
+            'title' => $title,
+        ], reuseResolved: true);
+
+        foreach ($this->recipients->ids(null, 'can_view_delivery_history', 'admin') as $recipientId => $_) {
+            $this->publish->execute(new NotificationData(
+                recipientId: $recipientId,
+                type: $type->value,
+                sourceKey: $delivery->public_id,
+                title: $title,
+                message: $message,
+                occurredAt: $delivery->closed_at,
+                entityType: 'delivery',
+                entityId: $delivery->public_id,
+                targetPath: self::TARGET_PATH,
+                urgency: NotificationUrgency::Medium,
+                module: $type->module(),
+                isAlert: true,
+            ), refreshAlert: true);
+        }
+    }
+
+    private function resolveAutomaticClosure(Delivery $delivery): void
+    {
+        $this->operationalAlerts->resolve(null, self::AUTOMATIC_CLOSE, $delivery->public_id, now()->toImmutable());
+        $this->resolveNotices(AppNotification::query()->where('type', self::AUTOMATIC_CLOSE)
+            ->where('source_key', $delivery->public_id)->where('is_alert', true)->whereNull('resolved_at'));
+    }
 
     public function surplus(Delivery $delivery, ProductionUnit $unit, int $returned, ?string $sourceKey = null): void
     {

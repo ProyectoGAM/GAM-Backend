@@ -486,7 +486,9 @@ paths:
         Una cola vieja no confirmada exige revisión con 409 porque la ausencia de cobro no significa fiado.
         Los reintentos confirmados conservan su resultado sin generar deuda nueva. Se admite entregar más huevos de
         los cargados en presentaciones del reparto. El saldo negativo del reparto genera una alerta alta separada
-        de la alerta de stock de la UP.
+        de la alerta de stock de la UP. Después del cierre automático una venta nueva con occurred_at original
+        explícito, desde el inicio hasta antes de la medianoche local, devuelve 202 para revisión de Admin.
+        Las presentaciones históricas sin variante requieren el precio original explícito.
       security: [{ bearerAuth: [] }]
       parameters:
         - { name: reparto, in: path, required: true, schema: { type: string } }
@@ -497,7 +499,16 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/DeliveryStopInput' }
       responses:
-        '200': { $ref: '#/components/responses/DeliveryStop' }
+        '200':
+          description: Entrega confirmada o comprobante de operación tardía rechazada
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - type: object
+                    properties: { data: { $ref: '#/components/schemas/DeliveryStop' } }
+                  - $ref: '#/components/schemas/LateDeliveryOperationResponse'
+        '202': { $ref: '#/components/responses/LateDeliveryOperation' }
         '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/ValidationError' }
   /api/v1/repartos/{reparto}/entregas/{entrega}/rectificaciones:
@@ -509,7 +520,9 @@ paths:
         La rectificación administrativa requiere sesión personal y un saldo negativo en un reparto activo o cerrado.
         Se conservan los precios registrados y se compensa el cargo. Los cobros siguen vigentes.
         Una rectificación parcial deja abierta la alerta mientras el saldo sea negativo. En un reparto cerrado,
-        indicar la UP si corresponde ingresar el sobrante al stock. El cierre financiero original se conserva.
+        indicar la UP si corresponde ingresar el sobrante al stock en un cierre manual. Después de un cierre
+        automático, la devolución física se registra en la conciliación. Las rectificaciones posteriores conservan
+        el recuento físico confirmado y el cierre financiero original.
       security: [{ bearerAuth: [] }]
       parameters:
         - {name: reparto, in: path, required: true, schema: {type: string, format: ulid}}
@@ -543,7 +556,9 @@ paths:
         El repartidor registra cobros en su reparto activo. Con delivery_stop_id, el cobro se imputa al
         reporte de una entrega realizada y contabilizada de ese cliente en el mismo reparto.
         Al omitir el campo, el cobro es independiente y admite un cliente inactivo o sin coordenadas.
-        El mismo evento reintentado no duplica el cobro.
+        El mismo evento reintentado no duplica el cobro. Después del cierre automático se exige occurred_at
+        con zona explícita y anterior al corte para recibir un cobro pendiente. Para vincularlo a una venta
+        tardía recibida se usa venta_evento_id en lugar de delivery_stop_id.
       security: [{ bearerAuth: [] }]
       parameters:
         - { name: reparto, in: path, required: true, schema: { type: string, format: ulid } }
@@ -560,17 +575,22 @@ paths:
                 client_reference: { type: string, format: ulid }
                 client_event_id: { type: string, format: uuid, description: Debe coincidir con Idempotency-Key }
                 delivery_stop_id: { type: integer, minimum: 1, description: ID de la entrega realizada y contabilizada del cliente en este reparto }
+                venta_evento_id: { type: string, format: uuid, description: Evento original de una venta tardía del mismo cliente y reparto. Excluye delivery_stop_id. }
                 amount: { $ref: './customers-and-accounts.yaml#/components/schemas/PositiveAmount' }
                 payment_method: { type: string, enum: [cash, transfer, check, other] }
                 payment_reference: { type: [string, 'null'], maxLength: 240 }
                 reason: { type: [string, 'null'], maxLength: 2000 }
-                occurred_at: { type: string, format: date-time, description: Hora de cobro capturada en el dispositivo; created_at conserva la hora de recepción del servidor }
+                occurred_at: { type: string, format: date-time, description: Hora capturada en el dispositivo. Obligatoria con zona explícita para recibir un cobro tardío. }
       responses:
         '200':
-          description: Movimiento de pago confirmado
+          description: Movimiento confirmado o comprobante de una revisión tardía resuelta
           content:
             application/json:
-              schema: { $ref: './customers-and-accounts.yaml#/components/schemas/MovementList' }
+              schema:
+                oneOf:
+                  - $ref: './customers-and-accounts.yaml#/components/schemas/MovementList'
+                  - $ref: '#/components/schemas/LateDeliveryOperationResponse'
+        '202': { $ref: '#/components/responses/LateDeliveryOperation' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
@@ -687,6 +707,87 @@ paths:
         '200': { $ref: '#/components/responses/Delivery' }
         '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/ValidationError' }
+  /api/v1/repartos/{reparto}/conciliacion:
+    post:
+      tags: [Repartos]
+      summary: Confirma la devolución física de un reparto cerrado automáticamente
+      description: >-
+        Requiere una sesión personal de Admin con acceso a Historial de Repartos. También se confirma el
+        recuento en cero. Las diferencias de cantidad total o por línea requieren una justificación.
+        Una devolución positiva ingresa exclusivamente la cantidad confirmada en una UP operativa de origen.
+        Las visitas pendientes conservan su estado. El mismo Admin puede reintentar con la misma clave y datos.
+        Antes de conciliar se deben revisar las ventas y cobros tardíos. Si se aprobó una venta tras la devolución
+        física, se confirma nuevamente el mismo recuento contra el saldo vigente sin acreditar otra devolución.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: reparto, in: path, required: true, schema: { type: string, format: ulid } }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReconcileDelivery' }
+      responses:
+        '200': { $ref: '#/components/responses/Delivery' }
+        '401': { description: Se requiere autenticación }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /api/v1/repartos/{reparto}/operaciones-tardias:
+    get:
+      tags: [Repartos]
+      summary: Lista comprobantes de ventas y cobros tardíos de un reparto
+      description: Requiere Admin con sesión personal y acceso a Historial de Repartos y ajustes de cuenta corriente.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: reparto, in: path, required: true, schema: { type: string, format: ulid } }
+        - { name: estado, in: query, schema: { type: string, enum: [pending, approved, rejected] } }
+        - { name: page, in: query, schema: { type: integer, minimum: 1, maximum: 100000 } }
+        - { name: per_page, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+      responses:
+        '200':
+          description: Comprobantes paginados, con los datos originales para revisión
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: '#/components/schemas/LateDeliveryOperation' } }
+                  links: { type: object }
+                  meta: { type: object }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/v1/repartos/{reparto}/operaciones-tardias/{operacion}/revision:
+    post:
+      tags: [Repartos]
+      summary: Aprueba o rechaza una venta o un cobro tardío
+      description: >-
+        Requiere un Admin con sesión personal y acceso a Historial de Repartos y ajustes de cuenta corriente.
+        Una venta aprobada registra el cargo y, si corresponde, un movimiento de cobro separado.
+        Un cobro vinculado requiere que su venta esté aprobada. Rechazar requiere motivo y conserva el comprobante.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: reparto, in: path, required: true, schema: { type: string, format: ulid } }
+        - { name: operacion, in: path, required: true, schema: { type: string, format: ulid } }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [decision]
+              properties:
+                decision: { type: string, enum: [aprobar, rechazar] }
+                motivo: { type: [string, 'null'], maxLength: 2000, description: Obligatorio para rechazar. }
+      responses:
+        '200': { $ref: '#/components/responses/LateDeliveryOperation' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
 components:
   parameters:
     IdempotencyKey:
@@ -695,6 +796,25 @@ components:
       required: true
       schema: { type: string, format: uuid }
   schemas:
+    LateDeliveryOperationResponse:
+      type: object
+      required: [data]
+      properties:
+        data: { $ref: '#/components/schemas/LateDeliveryOperation' }
+    LateDeliveryOperation:
+      type: object
+      required: [id, tipo, estado, evento_id, ocurrida_en, recibida_en, revisada_en]
+      properties:
+        id: { type: string, format: ulid }
+        tipo: { type: string, enum: [venta, cobro] }
+        estado: { type: string, enum: [pending, approved, rejected] }
+        evento_id: { type: string, format: uuid }
+        ocurrida_en: { type: string, format: date-time }
+        recibida_en: { type: string, format: date-time }
+        revisada_en: { type: [string, 'null'], format: date-time }
+        comprobante: { type: object, description: Datos originales y precio de la venta disponibles en la revisión de Admin. }
+        motivo_revision: { type: [string, 'null'] }
+        operacion_decision_id: { type: [string, 'null'], format: uuid }
     EggOption:
       type: object
       required: [id, name, is_active]
@@ -959,6 +1079,17 @@ components:
         return_production_unit_id: { type: integer, nullable: true, description: Destino único de todos los sobrantes. Obligatorio para cualquier devolución positiva y debe pertenecer a las UP de las cargas. }
         notes: { type: string, nullable: true, maxLength: 2000 }
         odometer_km: { type: [number, 'null'], minimum: 0, description: Lectura opcional al cierre }
+    ReconcileDelivery:
+      type: object
+      additionalProperties: false
+      oneOf:
+        - required: [returned_items]
+        - required: [returned_quantity]
+      properties:
+        returned_quantity: { type: integer, minimum: 0, maximum: 2147483647, description: Total confirmado. En repartos con variantes solo se admite cero sin líneas. }
+        returned_items: { type: array, minItems: 1, items: { $ref: '#/components/schemas/DeliveryAllocationInput' }, description: 'Líneas físicas, hasta 20 entradas o el número de líneas cargadas si es mayor. Cada cantidad debe equivaler a huevos enteros y ajustarse a lo cargado originalmente.' }
+        return_production_unit_id: { type: [integer, 'null'], description: UP operativa de origen. Obligatoria si se confirma una devolución positiva. }
+        motivo_diferencia: { type: [string, 'null'], maxLength: 5000, description: Obligatorio si la devolución física difiere del saldo teórico total o por línea. }
     DeliveryStopCorrectionInput:
       type: object
       additionalProperties: false
@@ -1013,7 +1144,7 @@ components:
         saldo_huevos: {type: integer}
     Delivery:
       type: object
-      required: [id, status, loaded_quantity, delivered_quantity, returned_quantity, remaining_quantity, stops_summary]
+      required: [id, status, loaded_quantity, delivered_quantity, returned_quantity, remaining_quantity, stops_summary, cierre_automatico, conciliacion_pendiente, conciliacion]
       properties:
         id: { type: string }
         status: { type: string, enum: [active, completed, cancelled] }
@@ -1049,15 +1180,35 @@ components:
                   notes: { type: [string, 'null'] }
         loaded_quantity: { type: integer }
         delivered_quantity: { type: integer }
-        returned_quantity: { type: integer }
+        returned_quantity: { type: integer, description: Cantidad acreditada como devolución física. Es cero mientras la conciliación automática está pendiente. }
         returned_items: { type: array, nullable: true, items: { $ref: '#/components/schemas/DeliveryReturnItem' } }
         return_production_unit: { $ref: '#/components/schemas/DeliveryProductionUnit', nullable: true }
         delivered_amount: { $ref: '#/components/schemas/ExactDeliveryAmount', nullable: true, description: Valor de mercadería entregada; nulo si hay entregas históricas sin precios }
         currency: { type: string, enum: [UYU] }
-        financial_summary: { $ref: '#/components/schemas/DeliveryFinancialSummary' }
+        financial_summary: { $ref: '#/components/schemas/DeliveryFinancialSummary', description: Resumen oficial vigente con las operaciones tardías que ya fueron aprobadas. }
         closed_financial_summary: { $ref: '#/components/schemas/DeliveryFinancialSummary', nullable: true, description: Snapshot de cierre original; no se reescribe por pagos o correcciones posteriores }
         account_movements: { type: array, items: { $ref: './customers-and-accounts.yaml#/components/schemas/Movement' } }
         remaining_quantity: { type: integer, description: Huevos cargados menos entregados y devueltos. Puede ser negativo. }
+        started_at: { type: string, format: date-time }
+        closed_at: { type: [string, 'null'], format: date-time, description: Momento en que se confirmó el cierre. }
+        cierre_automatico:
+          type: [object, 'null']
+          required: [corte_en, saldo_teorico, visitas_pendientes]
+          properties:
+            corte_en: { type: string, format: date-time, description: Medianoche de Montevideo posterior al inicio del reparto. }
+            saldo_teorico: { type: integer, description: Saldo registrado al adquirir el bloqueo para cerrar. }
+            visitas_pendientes: { type: integer, minimum: 0, description: Visitas que permanecieron pendientes al cerrar. }
+        conciliacion_pendiente: { type: boolean, description: El cierre automático requiere una confirmación administrativa de inventario. }
+        operaciones_tardias_pendientes: { type: integer, minimum: 0, description: Disponible en el detalle para Admin con acceso a revisión contable. }
+        conciliacion:
+          type: [object, 'null']
+          required: [registrada_en, saldo_teorico, diferencia, diferencia_por_linea, motivo_diferencia]
+          properties:
+            registrada_en: { type: string, format: date-time }
+            saldo_teorico: { type: integer, description: Saldo vigente antes de acreditar la devolución física. }
+            diferencia: { type: integer, description: Saldo teórico menos cantidad físicamente devuelta. }
+            diferencia_por_linea: { type: boolean }
+            motivo_diferencia: { type: [string, 'null'] }
         unit_balances: { $ref: '#/components/schemas/DeliveryUnitBalances', description: Disponible cuando se consultan las cargas y visitas del reparto }
         stops_summary: { type: object }
         latest_location: { $ref: '#/components/schemas/DeliveryLocation', nullable: true }
@@ -1108,6 +1259,11 @@ components:
             id: { type: integer }
             received_at: { type: string, format: date-time }
   responses:
+    LateDeliveryOperation:
+      description: Comprobante de recepción o revisión de una operación tardía
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/LateDeliveryOperationResponse' }
     Delivery:
       description: Reparto
       content:

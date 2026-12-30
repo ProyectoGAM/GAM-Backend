@@ -11,6 +11,7 @@ use App\Models\CustomersAndAccounts\CustomerAccount;
 use App\Models\CustomersAndAccounts\CustomerAccountMovement;
 use App\Models\CustomersAndAccounts\CustomerOperation;
 use App\Models\Deliveries\Delivery;
+use App\Models\Deliveries\DeliveryOperationReview;
 use App\Models\User;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
@@ -59,7 +60,17 @@ final readonly class CustomerAccountLedger
             'reversal' => $operation->delivery_id !== null && $operation->kind === CustomerOperation::DELIVERY_PAYMENT_CORRECTION,
             default => false,
         };
-        if ($requiresActiveDelivery) {
+        if (in_array($type, ['payment', 'sale_charge'], true) && $operation->kind === CustomerOperation::DELIVERY_OFFLINE_REVIEW) {
+            Gate::forUser($actor)->authorize('adjust', Customer::class);
+            $approved = DeliveryOperationReview::query()->where('decision_id', $operation->id)
+                ->where('delivery_id', $operation->delivery_id)->where('status', DeliveryOperationReview::APPROVED)
+                ->whereHas('submission', fn ($query) => $query->where('customer_id', $customer->id)
+                    ->whereIn('kind', $type === 'sale_charge' ? ['delivery_stop'] : ['delivery_stop', 'payment']))
+                ->exists();
+            if ($actor->usesDevicePin() || ! $approved) {
+                throw new AuthorizationException;
+            }
+        } elseif ($requiresActiveDelivery) {
             $delivery = Delivery::query()->whereKey($operation->delivery_id)->lockForUpdate()->firstOrFail();
             if ($delivery->driver_id !== $actor->id || ! $actor->can('can_update_own_deliveries')) {
                 throw new AuthorizationException;

@@ -96,7 +96,8 @@ final class DeliveryCollectionsReportSource extends DeliveriesReportSource
             ->leftJoin('customer_accounts as account', fn ($join) => $join->whereRaw('account.customer_id = COALESCE(s.customer_id, legacy.id)'))
             ->leftJoinLateral($atDelivery, 'visit')
             ->selectRaw('(d.started_at AT TIME ZONE ?)::date AS trip_date, d.loaded_quantity,
-                CASE WHEN d.closed_at IS NOT NULL THEN d.returned_quantity END AS returned_quantity', [config('lots.timezone', 'America/Montevideo')])
+                CASE WHEN d.closed_at IS NOT NULL AND (d.automatic_close IS NULL OR d.reconciliation IS NOT NULL)
+                    THEN d.returned_quantity END AS returned_quantity', [config('lots.timezone', 'America/Montevideo')])
             ->selectRaw("CASE WHEN s.accounting_status = 'posted' THEN COALESCE(visit.paid, 0.000) END AS paid_at_delivery,
                 CASE WHEN s.accounting_status = 'posted' THEN GREATEST(COALESCE(s.total_amount, visit.charge, 0.000) - COALESCE(visit.paid, 0.000), 0.000) END AS outstanding_at_delivery,
                 CASE WHEN s.accounting_status <> 'posted' THEN 'Desconocida'

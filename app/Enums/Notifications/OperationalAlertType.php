@@ -24,6 +24,7 @@ enum OperationalAlertType: string
     case WeighingAnomaly = 'weighing_anomaly';
     case DeliveryEggSurplus = 'delivery_egg_surplus';
     case DeliveryEggBalanceNegative = 'delivery_egg_balance_negative';
+    case DeliveryAutomaticallyClosed = 'delivery_automatically_closed';
     case VehicleMaintenanceDue = 'vehicle_maintenance_due';
     case VehicleMaintenancePlanDue = 'vehicle_maintenance_plan_due';
     case VehicleDocumentExpiring = 'vehicle_document_expiring';
@@ -32,6 +33,7 @@ enum OperationalAlertType: string
     {
         return match ($this) {
             self::StockMinimumReached, self::DeliveryEggSurplus, self::DeliveryEggBalanceNegative => true,
+            self::DeliveryAutomaticallyClosed => false,
             self::VehicleMaintenanceDue, self::VehicleMaintenancePlanDue, self::VehicleDocumentExpiring => $unitId === null,
             default => $unitId !== null,
         };
@@ -57,6 +59,7 @@ enum OperationalAlertType: string
             self::WeighingAnomaly => 'Pesaje fuera del rango esperado',
             self::DeliveryEggSurplus => 'Huevos sobrantes en un reparto',
             self::DeliveryEggBalanceNegative => 'Saldo de huevos del reparto en negativo',
+            self::DeliveryAutomaticallyClosed => 'Reparto cerrado automáticamente',
             self::VehicleMaintenanceDue => 'Intervención de vehículo prevista',
             self::VehicleMaintenancePlanDue => 'Plan preventivo de vehículo',
             self::VehicleDocumentExpiring => 'Vencimiento de documento de vehículo',
@@ -69,7 +72,7 @@ enum OperationalAlertType: string
             self::DailyEggCollectionMissing, self::WeighingAnomaly => 'lots',
             self::PoultryHouseOverCapacity => 'farm_structure',
             self::StockMinimumReached, self::EggStockNegative, self::FeedManufactureWithShortage => 'inventory',
-            self::DeliveryEggSurplus, self::DeliveryEggBalanceNegative => 'deliveries',
+            self::DeliveryEggSurplus, self::DeliveryEggBalanceNegative, self::DeliveryAutomaticallyClosed => 'deliveries',
             self::VehicleMaintenanceDue, self::VehicleMaintenancePlanDue, self::VehicleDocumentExpiring => 'vehicles',
             default => 'management_plans',
         };

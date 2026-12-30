@@ -32,6 +32,8 @@ class CustomerOperation extends Model
 
     public const string DELIVERY_PAYMENT_CORRECTION = 'delivery_payment_correction';
 
+    public const string DELIVERY_OFFLINE_REVIEW = 'delivery_offline_review';
+
     protected $dateFormat = 'Y-m-d H:i:sP';
 
     protected function casts(): array

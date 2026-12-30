@@ -31,9 +31,12 @@ final class OperationalAlertProjection
      *
      * @param  array{entity_id: string, target_path: string, urgency: NotificationUrgency, title: string}  $alert
      */
-    public function open(?int $unitId, OperationalAlertType $type, string $permission, string $entityType, string $key, CarbonImmutable $occurredAt, array $alert): OperationalAlert
+    public function open(?int $unitId, OperationalAlertType $type, string $permission, string $entityType, string $key, CarbonImmutable $occurredAt, array $alert, bool $reuseResolved = false): OperationalAlert
     {
-        $record = $this->openAlerts($unitId, $type)->where('source_key', $key)->firstOrNew([], [
+        $query = $reuseResolved
+            ? OperationalAlert::query()->where('production_unit_id', $unitId)->where('type', $type)->orderByRaw('resolved_at IS NOT NULL')->orderByDesc('id')
+            : $this->openAlerts($unitId, $type);
+        $record = $query->where('source_key', $key)->firstOrNew([], [
             'production_unit_id' => $unitId,
             'type' => $type,
             'source_key' => $key,
@@ -48,6 +51,9 @@ final class OperationalAlertProjection
             'urgency' => $alert['urgency'],
             'view_permission' => $permission,
         ])->save();
+        if ($reuseResolved && $record->resolved_at !== null) {
+            $record->forceFill(['resolved_at' => null])->save();
+        }
 
         return $record;
     }
