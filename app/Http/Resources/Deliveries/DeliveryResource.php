@@ -2,6 +2,7 @@
 
 namespace App\Http\Resources\Deliveries;
 
+use App\Actions\Deliveries\ReviewLateDeliveryOperationAction;
 use App\Enums\Deliveries\DeliveryStopStatus;
 use App\Http\Resources\CustomersAndAccounts\CustomerMovementResource;
 use App\Services\Deliveries\DeliveryFinancialSummary;
@@ -10,6 +11,7 @@ use App\Services\Deliveries\DeliveryUnitBalance;
 use App\ValueObjects\Money;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
+use Illuminate\Support\Arr;
 
 final class DeliveryResource extends JsonResource
 {
@@ -81,14 +83,24 @@ final class DeliveryResource extends JsonResource
                 fn (): array => app(DeliveryUnitBalance::class)->summarize($this->resource),
             ),
             'stops_summary' => [
-                'total' => $this->stops_count ?? null,
-                'pending' => $this->pending_stops_count ?? null,
-                'delivered' => $this->delivered_stops_count ?? null,
-                'not_delivered' => $this->not_delivered_stops_count ?? null,
+                'total' => $this->stops_count ?? $this->whenLoaded('stops', fn (): int => $this->stops->count(), null),
+                'pending' => $this->pending_stops_count ?? $this->whenLoaded('stops',
+                    fn (): int => $this->stops->where('status', DeliveryStopStatus::Pending)->count(), null),
+                'delivered' => $this->delivered_stops_count ?? $this->whenLoaded('stops',
+                    fn (): int => $this->stops->where('status', DeliveryStopStatus::Delivered)->count(), null),
+                'not_delivered' => $this->not_delivered_stops_count ?? $this->whenLoaded('stops',
+                    fn (): int => $this->stops->where('status', DeliveryStopStatus::NotDelivered)->count(), null),
             ],
             'started_at' => $this->started_at,
             'closed_at' => $this->closed_at,
             'close_notes' => $this->close_notes,
+            'cierre_automatico' => $this->automatic_close,
+            'conciliacion_pendiente' => $this->needsPhysicalReconciliation(),
+            'operaciones_tardias_pendientes' => $this->when(isset($this->pending_operation_reviews_count) && $request->user() !== null
+                && ReviewLateDeliveryOperationAction::allows($request->user()), fn (): int => (int) $this->pending_operation_reviews_count),
+            'conciliacion' => $this->reconciliation === null ? null : Arr::only($this->reconciliation, [
+                'registrada_en', 'saldo_teorico', 'diferencia', 'diferencia_por_linea', 'motivo_diferencia',
+            ]),
             'latest_location' => $this->when(
                 $this->relationLoaded('latestLocation') && $this->latestLocation !== null,
                 fn (): DeliveryLocationResource => new DeliveryLocationResource($this->latestLocation),

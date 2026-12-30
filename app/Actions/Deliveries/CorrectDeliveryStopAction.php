@@ -172,9 +172,12 @@ final readonly class CorrectDeliveryStopAction
 
     private function recordClosedSurplus(Delivery $delivery, User $actor, CustomerOperation $operation, int $balance, ?int $unitId): int
     {
-        if ($delivery->status !== DeliveryStatus::Completed || $balance <= 0) {
+        if ($delivery->status !== DeliveryStatus::Completed || $delivery->automatic_close !== null || $balance <= 0) {
             if ($unitId !== null) {
-                throw ValidationException::withMessages(['return_production_unit_id' => 'La UP de devolución corresponde a un sobrante de un reparto ya cerrado.']);
+                $message = $delivery->automatic_close !== null
+                    ? 'Registrá la devolución física desde la conciliación del reparto.'
+                    : 'La UP de devolución corresponde a un sobrante de un reparto ya cerrado.';
+                throw ValidationException::withMessages(['return_production_unit_id' => $message]);
             }
 
             return 0;

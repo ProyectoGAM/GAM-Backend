@@ -1,5 +1,6 @@
 <?php
 
+use App\Models\Deliveries\Delivery;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Schedule;
@@ -7,6 +8,10 @@ use Illuminate\Support\Facades\Schedule;
 Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
 })->purpose('Display an inspiring quote');
+
+// El primer barrido es a medianoche; los siguientes recuperan repartos vencidos.
+Schedule::command('repartos:cerrar-vencidos')->everyFiveMinutes()->timezone(Delivery::CLOSING_TIMEZONE)
+    ->onOneServer()->withoutOverlapping(15)->runInBackground();
 
 $cleanupSchedule = Schedule::command('app:cleanup-expired-report-exports');
 match (config('reporting.cleanup_schedule', 'hourly')) {

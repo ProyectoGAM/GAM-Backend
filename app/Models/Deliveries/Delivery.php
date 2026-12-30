@@ -40,6 +40,8 @@ use Illuminate\Support\Str;
  * @property Carbon $started_at
  * @property Carbon|null $closed_at
  * @property string|null $close_notes
+ * @property array<string, mixed>|null $automatic_close
+ * @property array<string, mixed>|null $reconciliation
  */
 #[Fillable([
     'public_id', 'driver_id', 'vehicle_id', 'vehicle_usage_id', 'vehicle_snapshot', 'production_unit_id', 'started_without_load', 'vehicle_reference', 'status',
@@ -50,6 +52,8 @@ class Delivery extends Model
 {
     /** @use HasFactory<DeliveryFactory> */
     use HasFactory;
+
+    public const string CLOSING_TIMEZONE = 'America/Montevideo';
 
     protected static function booted(): void
     {
@@ -75,6 +79,8 @@ class Delivery extends Model
             'returned_quantity' => 'integer',
             'returned_items' => 'array',
             'financial_snapshot' => 'array',
+            'automatic_close' => 'array',
+            'reconciliation' => 'array',
             'vehicle_snapshot' => 'array',
             'started_at' => 'immutable_datetime',
             'closed_at' => 'immutable_datetime',
@@ -121,6 +127,18 @@ class Delivery extends Model
     public function stops(): HasMany
     {
         return $this->hasMany(DeliveryStop::class);
+    }
+
+    /** @return HasMany<DeliveryOperationReview, $this> */
+    public function operationReviews(): HasMany
+    {
+        return $this->hasMany(DeliveryOperationReview::class);
+    }
+
+    public function needsPhysicalReconciliation(): bool
+    {
+        return $this->automatic_close !== null
+            && ($this->reconciliation === null || ($this->reconciliation['requires_review'] ?? false));
     }
 
     /** @return HasMany<CustomerOperation, $this> */

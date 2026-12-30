@@ -42,6 +42,8 @@ final class ListOperationalAlertsQuery
                 $query->orWhere('type', OperationalAlertType::DeliveryEggBalanceNegative);
             }
         })
+            ->when($actor->usesDevicePin() || ! $actor->hasRole('admin'),
+                fn (Builder $query): Builder => $query->where('type', '!=', OperationalAlertType::DeliveryAutomaticallyClosed))
             ->when($unitId !== null, fn (Builder $query): Builder => $query->where('production_unit_id', $unitId))
             ->when($urgency !== null, fn (Builder $query): Builder => $query->where('urgency', $urgency));
     }

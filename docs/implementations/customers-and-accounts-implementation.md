@@ -135,6 +135,8 @@ Permisos registrados centralmente: `can_view_customers`, `can_manage_customers`,
 
 ## Offline y compatibilidad
 
+El backend recibe [ventas y cobros tardíos del reparto original](automatic-delivery-closure.md#ventas-y-cobros-offline) cuando el evento pertenece al repartidor y declara una hora anterior al corte automático. La recepción preserva el comprobante para revisión. Los movimientos oficiales se registran al aprobar y distinguen la fecha original de la fecha de contabilización.
+
 IndexedDB `gam-deliveries` se actualiza de v2 a v3 conservando stores y eventos. Cargas, visitas y cobros se guardan **antes de enviarlos**, esperando `IDBTransaction.oncomplete`. No existe aceptación en memoria para una operación de negocio. Una falla de almacenamiento conserva el formulario y no envía la operación.
 
 Cada evento nuevo guarda actor, versión, orden transaccional, clave, payload y estado. Sólo su propietario puede leerlo, enviarlo o modificarlo. Referencias y saldos cacheados también pertenecen al actor. El importe pendiente se muestra separado del saldo confirmado. Una respuesta incierta mantiene exactamente el mismo evento y clave; un rechazo permanente conserva el payload y requiere revisión antes de continuar el envío ordenado. El cierre se bloquea mientras haya negocio pendiente.

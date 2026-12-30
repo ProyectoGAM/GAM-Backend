@@ -8,10 +8,11 @@ use App\Models\User;
 final class AlertRecipients
 {
     /** @return array<int, true> */
-    public function ids(?int $unitId, string $permission): array
+    public function ids(?int $unitId, string $permission, ?string $roleName = null): array
     {
         $ids = User::query()->whereHas('roles', fn ($role) => $role->where('guard_name', 'web')
             ->where('name', '!=', 'unassigned')
+            ->when($roleName !== null, fn ($roles) => $roles->where('name', $roleName))
             ->whereHas('permissions', fn ($permissions) => $permissions->where('name', $permission))
             ->whereHas('permissions', fn ($permissions) => $permissions->where('name', 'can_view_notifications')))
             ->where(fn ($users) => $users
